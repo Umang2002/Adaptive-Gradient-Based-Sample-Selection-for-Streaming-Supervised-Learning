@@ -1,0 +1,232 @@
+\chapter{Proposed Method}\label{ch:proposed-method}
+
+\section{Overview of the Decision Pipeline}\label{sec:method-overview}
+
+The method is a per-sample decision rule of the form fixed in Chapter~\ref{ch:problem-formulation} and drawn in Figure~\ref{fig:stream-loop}: given one labelled sample from a stream, decide immediately whether to train on it, without storing it, looking ahead, or revisiting the decision. This chapter fills in the parts that figure leaves as boxes. Once per arriving sample $(x_i, y_i)$ the learner computes a gradient representation $g_i$, turns it into a scalar score $s_i$, compares that score against a threshold $\tau_i$, and either trains on the sample and updates its reference or discards it. Four of those steps are choices:
+
+\begin{enumerate}
+    \item \textbf{Scoring.} What scalar is computed from $g_i$ (Section~\ref{sec:scoring-metrics}).
+    \item \textbf{Similarity.} Which operator $\mathrm{sim}(\cdot,\cdot)$ compares a gradient to a reference, for the scores that use one (Section~\ref{sec:similarity-metrics}).
+    \item \textbf{Reference direction.} What $g_i$ is compared against, and the central choice this thesis makes (Section~\ref{sec:reference-direction}).
+    \item \textbf{Threshold.} How $\tau_i$ is set when no budget is known in advance (Section~\ref{sec:threshold-strategy}).
+\end{enumerate}
+
+Gradient computation is fixed for practical reasons rather than treated as an open question. It always uses the last-layer gradient: this is the representation TracIn~\cite{pruthi2020tracin} itself uses, and it is cheap enough to compute at batch size one. The full-gradient, random-projection and penultimate-embedding alternatives named in the pipeline design were never built, so no result in this thesis uses them (Section~\ref{sec:impl-gradient-computation}). The remaining four stages are genuine design axes. Scoring addresses RQ1 (what makes a single sample valuable), the reference direction addresses RQ2 (what that value should be measured against), and threshold strategy addresses RQ3 (how to accept or reject without a budget fixed in advance). The similarity operator cuts across RQ1 and RQ2, since it is the operation that joins a gradient to a reference, and it is compared as part of the alignment machinery rather than as a question of its own. Sections~\ref{sec:scoring-metrics}--\ref{sec:threshold-strategy} define each axis on its own terms; Section~\ref{sec:accept-reject-algorithm} assembles them into the loop that is actually run.
+
+
+\section{Scoring Metrics (Gradient Norm, Loss, Novelty, Combined)}\label{sec:scoring-metrics}
+
+The simplest way to ask whether a sample is worth training on is to ask how much it would move the model. GraNd~\cite{paul2021grand} answers that with the gradient norm alone:
+\begin{equation}
+    s_i^{\text{norm}} = \|g_i\|.
+\end{equation}
+A large gradient means a large update, and a large update is treated as a proxy for importance. The appeal is that it requires nothing beyond the sample itself: no reference, no history, no held-out data.
+
+It is also precisely where norm-based scoring fails, as Table~\ref{tab:salary-example} showed: the mislabelled $z_4$ carries a norm of $497.6$ against $147.0$ for the largest clean sample, so ranking by norm alone makes the one corrupted sample the most valuable in the set. GraNd does not merely miss this case, it prioritises it, because the norm cannot distinguish ``this sample teaches the model something new'' from ``this sample teaches the model something wrong, but forcefully.''
+
+Loss-based scoring reaches for the same intuition from a different angle:
+\begin{equation}
+    s_i^{\text{loss}} = -\mathcal{L}(f_\theta(x_i), y_i),
+\end{equation}
+scored so that a high loss produces a low score and is rejected, treating high loss as evidence of a bad label rather than a hard-but-useful example. Flipping the sign gives the opposite reading, curriculum-style, where high-loss samples are preferentially kept because they are the ones the model has the most left to learn from. Both directions are tested. Nothing in the loss value itself resolves which interpretation is correct for a given sample, and that ambiguity is precisely what a noise-filtering method must address rather than assume away.
+
+EL2N~\cite{paul2021grand} falls in the same reference-free family, replacing the raw loss with the $\ell_2$ distance between the predicted distribution and the one-hot label:
+\begin{equation}
+    s_i^{\text{EL2N}} = -\left\| \mathrm{softmax}(f_\theta(x_i)) - \mathrm{onehot}(y_i) \right\|_2,
+\end{equation}
+again negated so a large prediction error scores low. It behaves like a smoothed variant of the loss-reject signal rather than a distinct source of information.
+
+A fourth candidate, novelty scoring, measures how different a sample is from what the model has already seen rather than how wrong the model is about it. It needs no gradient, but it answers a diversity-sampling question rather than a training-value one, and it was not carried into the experiments.
+
+None of the metrics above uses a reference direction, and that shared omission is their shared limitation: each collapses a sample to a single number, how large or how wrong, with no notion of which direction in gradient space is currently useful to the model. The $z_4$ example is not rescued by loss or EL2N either, since a confidently wrong prediction produces high loss and high EL2N alongside its high norm. The label corruption in this setup is, by construction, the kind that fools magnitude-based signals.
+
+The combined score is the method this thesis proposes to address that limitation:
+\begin{equation}
+    s_i = \|g_i\| \cdot \mathrm{sim}(g_i, r),
+    \label{eq:combined-score}
+\end{equation}
+magnitude multiplied by alignment with a reference direction $r$. Returning to $z_4$: with a reference built from the three clean samples, $r = [-29.57, -22.13]$, the cosine similarity between $g_4$ and $r$ is $-0.9994$, almost exactly opposite. Under Equation~\ref{eq:combined-score} the large norm of $z_4$ is multiplied by a strongly negative alignment term and the sample is pushed to the bottom of the ranking rather than the top. GraNd has no access to this directional information.
+
+The score has one free choice that turns out to matter more than its form, namely whether the similarity term is left signed. The prototype implementation rescaled it,
+\begin{equation}
+    s_i^{\text{rescaled}} = \|g_i\| \cdot \frac{1 + \mathrm{sim}(g_i, r)}{2},
+    \label{eq:rescaled-score}
+\end{equation}
+mapping cosine similarity onto $[0,1]$ before multiplying. The motivation was practical: the raw product produced a bimodal score distribution that made a single threshold awkward to set, and Equation~\ref{eq:rescaled-score} smooths it into one mode. The cost is that it floors every negative alignment to a small positive number, so a sample actively opposing the reference is moved to the middle of the ranking rather than the bottom, and the ordering falls back onto $\|g_i\|$. Section~\ref{sec:results-bottleneck} reports what that costs in practice, and reports the reference-direction comparison under both forms so the cost can be read off directly. Every result carried forward as a finding uses the raw, signed form of Equation~\ref{eq:combined-score}, which can go negative. The rescaled variant appears only where the prototype's behaviour is the thing being diagnosed.
+
+An alignment-only variant, $s_i = \mathrm{sim}(g_i, r)$, is retained as an ablation. It isolates how much of the combined score's behaviour comes from direction alone rather than from the product with magnitude.
+
+
+\section{Similarity Metrics (Cosine, Dot Product, Negative Euclidean, Mahalanobis)}\label{sec:similarity-metrics}
+
+Equation~\ref{eq:combined-score} leaves $\mathrm{sim}(\cdot,\cdot)$ unspecified, and Section~\ref{sec:norm-alignment} already defined the first three candidates: cosine similarity, which is scale-free and measures direction only; the dot product, which folds direction and magnitude together; and negative Euclidean distance, which scores by proximity in raw gradient space rather than by angle. What matters here is how each behaves inside Equation~\ref{eq:combined-score}. Cosine is the reason the explicit $\|g_i\|$ prefix exists at all, since cosine alone discards the magnitude that made $z_4$ suspicious. The dot product already carries magnitude, which makes that same prefix a double-count rather than a harmless duplication, so the two terms do not combine independently.
+
+Mahalanobis distance completes the set by rescaling each coordinate before measuring:
+\begin{equation}
+    \mathrm{sim}_{\mathrm{mah}}(g_i, r) = -\sqrt{(g_i - r)^\top \Sigma^{-1} (g_i - r)},
+\end{equation}
+with $\Sigma$ a running diagonal estimate of the per-coordinate variance of the gradients seen so far, which keeps the operator streaming-compatible. Coordinates that vary a lot across samples carry little information about whether this particular sample is unusual, and dividing by their variance stops them dominating the distance. It is the covariance-aware member of the negative-Euclidean family rather than a separate idea.
+
+All four operators are interchangeable inside Equation~\ref{eq:combined-score}, since the reference-direction machinery of Section~\ref{sec:reference-direction} does not depend on which is used. That independence makes the similarity operator and the reference direction separable design axes rather than a single joint choice.
+
+
+\section{Reference Direction: Core Contribution}\label{sec:reference-direction}
+
+Every scoring function built on Equation~\ref{eq:combined-score} requires a reference $r$ against which $g_i$ is compared, and nothing said so far constrains what $r$ actually is. This is intentional. The reference direction is the part of the method with the least precedent, and it is the axis this thesis treats as its central contribution, corresponding to RQ2 (Section~\ref{sec:rqs}). A scoring metric only ever compares a sample against something, the identity of that something is a free parameter, and the choice turns out to matter more than any other in the pipeline.
+
+The simplest option is a running average of every accepted gradient since training began:
+\begin{equation}
+    r \leftarrow r + \frac{g_i - r}{n}, \qquad n \leftarrow n+1,
+\end{equation}
+updated only on accept, per the accept/reject rule in Section~\ref{sec:accept-reject-algorithm}. It requires no memory beyond the running mean itself and reuses whatever gradient was already computed for scoring.
+
+A recent-window variant replaces the full history with a fixed-size buffer of the last $K$ accepted gradients,
+\begin{equation}
+    r = \frac{1}{K}\sum_{j=1}^{K} g_{i-j},
+\end{equation}
+on the reasoning that the direction a model finds useful early in training need not be the direction it finds useful later, and an all-time average cannot track that drift.
+
+A third candidate costs nothing extra to compute: the optimiser's own first moment. Under SGD with momentum or Adam, the momentum buffer is already an exponential moving average of past gradients, $v \leftarrow \beta v + (1-\beta) g_i$, and can be read off directly as $r = v$ without maintaining a second statistic.
+
+A fourth looks past the gradient entirely, at what the model actually did with it. Before an accepted step, capture $\theta_{\text{before}}$; after the optimiser step, $\Delta\theta = \theta_{\text{after}} - \theta_{\text{before}}$ is accumulated into a running mean. The reference is then built from realised parameter movement rather than from gradients that may or may not have translated into a comparable update once combined with momentum and learning rate.
+
+A fifth, TracIn-inspired reference~\cite{pruthi2020tracin} sidesteps the training stream altogether: a small fixed probe set, held out and never trained on, supplies a gradient that represents ``the direction that would help held-out performance,'' refreshed periodically as the model changes. It costs an extra forward-backward pass on the probe set at each refresh, but it is the only candidate whose reference is not itself a function of the (possibly noisy) stream being filtered.
+
+The five references above share a structural property: each is a single global vector, shared across all classes. Section~\ref{sec:results-bottleneck} reports that this property, rather than any weakness in how the vectors are estimated, is what limits them. Figure~\ref{fig:reference-geometry}(a,b) gives the reason. The scored gradient belongs to the final layer's weight matrix, and a sample of class $k$ writes almost all of its mass into row $k$, so gradients of different classes occupy near-disjoint coordinates. A reference averaged over all classes is then near-orthogonal to every arriving gradient in much the same way, whether that gradient is clean or corrupted, and the similarity term varies over a narrow band around $1/\sqrt{K}$ instead of the full $[-1,1]$ range Equation~\ref{eq:combined-score} was written to exploit. Under the rescaled form of Equation~\ref{eq:rescaled-score} that band is flattened the rest of the way and the product degenerates into a rescaled gradient norm. Under the raw form the residual variation survives and does separate clean from corrupted, but only as a small term multiplied by a large one, which is why Section~\ref{sec:results-bottleneck} finds detection and accuracy trading against each other across every global reference rather than one of them succeeding.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\textwidth]{Figures/fig14_reference_geometry.pdf}
+    \caption{Schematic of the two reference constructions, drawn from the structure of
+    the last-layer gradient $\nabla_W \ell = (p - e_y)\, h(x)^\top$ rather than from
+    measured data. (a) A sample of class $k$ writes its mass into row $k$, so a
+    reference averaged over classes spreads its mass over all of them. (b) In the
+    limiting case where each gradient is confined entirely to its own row, the cosine
+    against that reference is $1/\sqrt{K}$ for every arriving sample, clean or corrupted
+    alike, and the score reduces to $\|g_i\|$. Real gradients leak across rows, so the
+    measured term varies in a narrow band around this value rather than sitting on it
+    exactly, which is what Section~\ref{sec:results-bottleneck} quantifies. (c) A
+    per-class reference compares a sample's deviation from its own
+    class against the drift of that class, and the sign of that comparison separates a
+    sample that reinforces the class from one that fights it.}
+    \label{fig:reference-geometry}
+\end{figure}
+
+\subsection{From control variates to a per-class score}\label{subsec:scaffold-derivation}
+
+A sixth construction drops the global assumption entirely, and because the method this thesis puts forward is built out of it, it is worth deriving rather than stating.
+
+\paragraph{Why the class is the right unit.} The diagnosis above names its own fix. If a last-layer gradient concentrates in the row belonging to its own class, then gradients are already organised by class, and a reference that averages across classes destroys precisely the structure that organises them. The unit the reference is defined over has to be the class, not the stream.
+
+That is the same shape of problem SCAFFOLD~\cite{karimireddy2020scaffold} solves in federated learning, and Section~\ref{subsec:scaffold} left the correspondence one step short. A federated client holds data from a skewed distribution, so its gradients carry a systematic bias away from the shared objective. A class in a classification stream is skewed in exactly that sense: every sample labelled $k$ pushes row $k$, and never the others. Clients become classes, and the rest of the machinery transfers unchanged.
+
+\paragraph{The transplanted variate.} A per-class running mean $c[k]$ is maintained for every observed class $k$,
+\begin{equation}
+    c[k] \leftarrow c[k] + \frac{g_i - c[k]}{n_k}, \qquad n_k \leftarrow n_k + 1,
+    \label{eq:per-class-mean}
+\end{equation}
+updated only when an accepted sample claims label $k$, alongside a global centroid $c_{\text{global}} = \mathrm{mean}_k\, c[k]$ taken over the classes observed so far. Substituting these into the client and server variates of Equation~\eqref{eq:scaffold-update} gives
+\begin{equation}
+    \mathrm{corrected}(g_i, k) = g_i - c[k] + c_{\text{global}},
+    \label{eq:corrected-gradient}
+\end{equation}
+which is the literal SCAFFOLD control-variate term with client $i$ replaced by class $k$. Both quantities cost one parameter-sized vector per observed class and are updated in constant time, so the streaming constraints of Section~\ref{sec:streaming-setting} survive the transplant.
+
+\paragraph{Where scoring parts company with updating.} SCAFFOLD applies Equation~\eqref{eq:corrected-gradient} as an update, so what it needs from the corrected vector is a direction to move in. A score needs something else: a single number saying how much the learner wants to train on this sample. Two readings of the same three terms produce two such numbers, and the experiments treat them as separate scorers.
+
+The first takes the corrected vector at face value and measures how much of it is left:
+\begin{equation}
+    s_i^{\texttt{corrected\_magnitude}} = -\bigl\|\, g_i - c[k] + c_{\text{global}} \,\bigr\|.
+    \label{eq:corrected-magnitude}
+\end{equation}
+A sample scores well when little remains once its own class's typical gradient has been removed and the global trend added back, which is to say when it behaves like what its class is already doing.
+
+The second regroups the same terms. Written as $\bigl(g_i - c[k]\bigr) + c_{\text{global}}$, the correction exposes two class-relative quantities: $g_i - c[k]$, how far this sample deviates from its own class, and $c_{\text{global}} - c[k]$, how far that class deviates from the consensus of all classes. SCAFFOLD adds the second in order to pull the update back toward that consensus. In scoring there is no update to pull, and the question worth asking is whether the two deviations agree in direction:
+\begin{equation}
+    s_i^{\texttt{drift\_conflict}} = \|g_i\| \cdot \mathrm{sim}\bigl(g_i - c[k],\; c_{\text{global}} - c[k]\bigr).
+    \label{eq:scaffold-driftconflict}
+\end{equation}
+The leading $\|g_i\|$ is the same magnitude term Equation~\eqref{eq:combined-score} carries, so this is the combined score with a per-class comparison substituted for the global one.
+
+Figure~\ref{fig:reference-geometry}(c) draws that comparison. It asks something narrower than any global reference: not whether this gradient points somewhere generically useful, but whether the sample pushes its own class the way that class is already moving, or resists it. A sample whose claimed label does not match its content pushes the class representation somewhere its own recent history does not support, and Equation~\eqref{eq:scaffold-driftconflict} exposes that conflict rather than averaging it away.
+
+The two rules are therefore siblings from one correction rather than competing proposals, which matters for how Section~\ref{sec:results-reference} should be read: the split it reports is a fork inside a single construction, not a contest between two unrelated scores.
+
+\paragraph{Where the correction belongs.} Equations~\eqref{eq:corrected-magnitude} and~\eqref{eq:scaffold-driftconflict} both place the correction inside the score. SCAFFOLD's own use of it is to correct the \emph{update} in Equation~\eqref{eq:scaffold-update} and leave scoring untouched, so the placement is a choice this work makes and not one it inherits. Both are implemented, and Section~\ref{sec:results-reference} reports what separates them.
+
+Reference-free scores bypass this stage entirely, skipping reference construction and similarity. For every reference-based score the choice of $r$ is what is evaluated empirically. Nothing in the definitions above picks a winner, and presenting six structurally different candidates side by side is the point, since each embodies a different and individually defensible answer to what ``the direction the model currently needs'' should mean.
+
+
+\section{Threshold Strategy (Fixed, Adaptive, Budget)}\label{sec:threshold-strategy}
+
+A score $s_i$ only becomes a decision once it is compared against a threshold $\tau_i$, and RQ3 asks whether that comparison can be made without specifying in advance what fraction of the stream should be kept.
+
+One straightforward approach is to calibrate $\tau$ once from the score distribution observed during warmup and freeze it for the rest of training:
+\begin{equation}
+    \tau = \mathrm{percentile}\bigl(\{s_j\}_{j<W},\ (1-b)\times 100\bigr),
+\end{equation}
+for budget target $b$ and warmup length $W$. This is the fixed-threshold baseline, and it rests on an assumption that does not hold in a streaming setting: the scale of $s_i$ is not stationary. $\|g_i\|$ shrinks as the model fits the data, so a threshold calibrated on large early-training scores drifts progressively above the running score distribution as training continues, and the accept rate decays toward zero regardless of sample quality.
+
+Budget-based thresholding addresses the non-stationarity by never freezing $\tau$. A rolling window of the last $K$ scores is maintained, and $\tau_i$ is recomputed at every step as the $(1-b)$ percentile of that window:
+\begin{equation}
+    \tau_i = \mathrm{percentile}\bigl(\{s_j\}_{j=i-K}^{i-1},\ (1-b)\times 100\bigr).
+\end{equation}
+This tracks the score distribution as it moves and holds the acceptance rate close to $b$ throughout the stream, at the cost of requiring $b$ to be specified in advance, which is the exact assumption RQ3 asks whether the method can do without.
+
+Adaptive thresholding drops the preset rate and replaces it with a self-tightening rule, tracking the mean and standard deviation of the same rolling window:
+\begin{equation}
+    \tau_i = \mu_K + \beta\,\sigma_K,
+\end{equation}
+with $\mu_K$ and $\sigma_K$ computed over the last $K$ scores and $\beta$ the single strictness parameter. Early in training, scores are noisy and $\mu_K$ is low, so $\tau_i$ sits low and acceptance is loose. As training progresses and a cluster of consistently high-scoring samples forms, $\mu_K$ and $\sigma_K$ shift upward and $\tau_i$ rises with them, tightening acceptance without any target rate being specified. $\beta$ trades strictness for looseness directly: $\beta=0$ accepts anything above the running mean, and larger $\beta$ pushes the threshold further into the tail of the score distribution before a sample is accepted.
+
+All three strategies are interchangeable at the point where they are consulted in the decision loop, each exposing the same two operations: produce a threshold and update on the next observed score. This allows Section~\ref{sec:accept-reject-algorithm} to treat threshold strategy as a pluggable component rather than something wired into the rest of the pipeline.
+
+
+\section{The Streaming Accept/Reject Algorithm}\label{sec:accept-reject-algorithm}
+
+The four preceding sections are independent design axes; the method is what happens when they are assembled into a single per-sample loop. Algorithm~\ref{alg:accept-reject} states that loop in full, and is the canonical definition referenced throughout the remainder of this thesis.
+
+\begin{algorithm}[htbp]
+\footnotesize
+\setlength{\algomargin}{1.2em}
+\KwIn{%
+    stream of labelled samples $(x_i,y_i)$;
+    model $f_\theta$;
+    warmup length $W$;
+    scoring function from Section~\ref{sec:scoring-metrics};
+    similarity operator $\mathrm{sim}(\cdot,\cdot)$ from Section~\ref{sec:similarity-metrics};
+    reference update rule from Section~\ref{sec:reference-direction};
+    threshold strategy $\mathcal{T}$ from Section~\ref{sec:threshold-strategy}%
+}
+initialise reference $r$ (global vector, or per-class $c[k]\ \forall k$ under SCAFFOLD)\;
+\For{each incoming sample $(x_i, y_i)$ at step $i$}{
+    compute $g_i \leftarrow \nabla_\theta\, \mathcal{L}(f_\theta(x_i), y_i)$ \tcp*{last-layer gradient}
+    \eIf{reference-based \textbf{and} $r$ ready for class $k=y_i$}{
+        $s_i \leftarrow \|g_i\| \cdot \mathrm{sim}\bigl(g_i - c[k],\, c_{\text{global}} - c[k]\bigr)$
+        \tcp*{Eq.~\eqref{eq:scaffold-driftconflict}; global form drops $c[k]$}
+    }{
+        $s_i \leftarrow \|g_i\|$ \tcp*{until $r$ is seeded}
+    }
+    \eIf{$i < W$}{
+        accept $\leftarrow \mathrm{true}$ \tcp*{warmup: force-accept}
+    }{
+        $\tau_i \leftarrow \mathcal{T}.\mathrm{threshold}()$\;
+        accept $\leftarrow (s_i > \tau_i)$\;
+    }
+    \eIf{accept}{
+        $\theta \leftarrow \theta - \eta\, g_i$ \tcp*{SGD step; runs use momentum $0.9$}
+        \If{score is reference-based}{
+            update $r$ (or $c[k]$ for the sample's claimed class $k$) from $g_i$\;
+        }
+    }{
+        discard $(x_i, y_i)$ \tcp*{no update, $r$ unchanged}
+    }
+    $\mathcal{T}.\mathrm{update}(s_i)$ \tcp*{tracks every score}
+}
+\caption{Streaming accept/reject decision loop}
+\label{alg:accept-reject}
+\end{algorithm}
+
+Three properties of Algorithm~\ref{alg:accept-reject} distinguish it as a streaming method rather than a filtered offline one. First, every update to $\theta$ and every update to $r$ happens strictly on the sample currently being processed: the loop never revisits a rejected sample, never buffers the stream, and never uses information from step $i+1$ to decide step $i$. Second, the reference is updated \emph{only} on accept, so a rejected sample influences nothing beyond its own outcome, which prevents a run of mislabelled samples from pulling the reference toward them even as they are being filtered out. Third, the gradient is computed before the branch, for every arriving sample, because the score depends on it. Rejection therefore saves the optimiser step and the reference update, and nothing else, which is the structural reason the speedup criterion of Section~\ref{sec:evaluation-criteria} is defined over total wall-clock time.
+
+Every component inside the loop is swappable independently of the other three. The comparisons in the following chapters exploit this directly, varying one design axis at a time with the others held fixed rather than searching the full product of all four.

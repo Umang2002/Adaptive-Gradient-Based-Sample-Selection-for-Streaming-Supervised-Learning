@@ -1,0 +1,90 @@
+[
+ {
+  "precision_at_20": 0.48625,
+  "recall_at_20": 0.9725,
+  "auroc": 0.9516141265432099,
+  "tag": "untrained_injector",
+  "ref": "drift_conflict",
+  "final_test_acc": 0.9329,
+  "selection_rate": 0.49143333333333333,
+  "train_time_sec": 182.818922996521,
+  "injected_spread": [
+   0.0,
+   0.7323,
+   0.0005,
+   0.0,
+   0.0008,
+   0.0667,
+   0.0103,
+   0.183,
+   0.0,
+   0.0063
+  ]
+ },
+ {
+  "precision_at_20": 0.0,
+  "recall_at_20": 0.0,
+  "auroc": 0.02558670370370375,
+  "tag": "untrained_injector",
+  "ref": "grad_norm",
+  "final_test_acc": 0.9643,
+  "selection_rate": 0.48415,
+  "train_time_sec": 107.69428300857544,
+  "injected_spread": [
+   0.0,
+   0.7323,
+   0.0005,
+   0.0,
+   0.0008,
+   0.0667,
+   0.0103,
+   0.183,
+   0.0,
+   0.0063
+  ]
+ },
+ {
+  "precision_at_20": 0.35875,
+  "recall_at_20": 0.7175,
+  "auroc": 0.8429478395061728,
+  "tag": "trained_injector",
+  "ref": "drift_conflict",
+  "final_test_acc": 0.8424,
+  "selection_rate": 0.4940333333333333,
+  "train_time_sec": 188.8961250782013,
+  "injected_spread": [
+   0.0622,
+   0.063,
+   0.0625,
+   0.03,
+   0.1605,
+   0.085,
+   0.035,
+   0.164,
+   0.1437,
+   0.1942
+  ]
+ },
+ {
+  "precision_at_20": 0.00025,
+  "recall_at_20": 0.0005,
+  "auroc": 0.022698867283950652,
+  "tag": "trained_injector",
+  "ref": "grad_norm",
+  "final_test_acc": 0.9663,
+  "selection_rate": 0.4885333333333333,
+  "train_time_sec": 110.76400113105774,
+  "injected_spread": [
+   0.0622,
+   0.063,
+   0.0625,
+   0.03,
+   0.1605,
+   0.085,
+   0.035,
+   0.164,
+   0.1437,
+   0.1942
+  ]
+ }
+]

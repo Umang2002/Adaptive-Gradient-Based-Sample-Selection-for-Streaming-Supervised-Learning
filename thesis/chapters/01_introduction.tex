@@ -1,0 +1,196 @@
+% ============================================================
+% Chapter 1 — Introduction
+% Included from main.tex as \include{chapters/01_introduction}
+% ============================================================
+
+\chapter{Introduction}\label{ch:intro}
+
+\section{Motivation}\label{sec:motivation}
+
+In many practical settings, training data does not arrive as a fixed dataset but as a
+stream: labelled samples $(x_i, y_i)$ arrive one at a time, and a decision about each one
+has to be made on the spot. Not every sample is worth training on. Some are redundant or
+have already been learned by the model. Others are noisy or mislabelled, and training on
+them actively hurts generalisation. In a batch setting this is not a serious problem,
+because the full dataset is available and can be cleaned, reweighted, or filtered after the
+fact. Streaming takes that option away. There is no look-ahead to the samples still to
+come, and once a sample has been used for a gradient update, its effect on the model cannot
+be taken back.
+
+This turns sample selection into a decision that must be made from whatever the model knows
+at the moment the sample arrives. A natural first idea is to ask how strongly a sample would
+change the model: compute its gradient and measure the magnitude. A large gradient means the
+sample would move the weights a lot, so it looks informative. This is the intuition behind
+gradient-norm selection. The problem is that magnitude alone cannot tell a useful sample
+apart from a harmful one. A mislabelled sample also produces a large gradient --- often the
+largest of all, because it conflicts with everything the model has already learned --- and
+training on it drags the model in the wrong direction. Size tells us how much a sample wants
+to change the model. It does not tell us whether that change is one we want.
+
+What separates a useful sample from a harmful one is the \emph{direction} of its gradient,
+not only its size. If a sample pushes the model the same way the useful training signal is
+already pushing it, it reinforces learning; if it pushes the opposite way, it works against
+it. Deciding this requires something to compare against --- a reference direction that stands
+for the way the model should be moving. That reference is the compass the whole decision
+depends on, and it is the least settled part of the problem. Gradient-based influence has
+been studied before, but the methods that do it well assume access that a stream does not
+give: TracIn \cite{pruthi2020tracin} traces influence through saved checkpoints of a
+completed training run, GraNd \cite{paul2021grand} ranks examples by gradient norm early
+in offline training, and GRAD-MATCH \cite{killamsetty2021gradmatch} selects a subset whose
+gradients match those of the full dataset. Each of them needs the full dataset, saved
+checkpoints, or both. None of them makes a real-time, per-sample accept-or-reject decision at
+the moment a sample arrives.
+
+\section{Problem Statement}\label{sec:problem}
+
+This thesis studies a single, practical question that follows directly from the streaming
+constraint: when one labelled sample arrives, how do we decide in real time whether training
+on it will help the model or harm it? We treat this as an accept-or-reject decision. For each
+incoming sample the model computes a score from its gradient, compares that score against a
+threshold, and either trains on the sample or discards it. A sample that is accepted updates
+the model --- and in doing so changes the gradients and the reference direction that the next
+decision will use. This feedback, where every accepted sample shifts the ground for the
+samples that follow, is part of what makes the streaming version harder than the offline one.
+
+The problem has four moving parts, and this thesis is organised around comparing the choices
+for each. The first is the scoring metric --- what quantity is computed from the sample to
+represent its value. The second is the similarity metric --- how the sample's gradient is
+compared against the reference direction. The third, and the one we treat as the core open
+question, is the reference direction itself --- what the gradient should be compared against
+when there are no checkpoints and no future samples to draw on. The fourth is the threshold
+strategy --- how the accept/reject cutoff is set when the total size of the stream is not
+known in advance.
+
+We restrict the scope in several ways. The setting is supervised classification, samples
+arrive and are decided one at a time, and scoring is gradient-based. We do not consider
+active learning, where the learner queries labels rather than receiving them; offline coreset
+selection, which assumes the full dataset is available; or distribution shift as a primary
+target. The datasets and architectures are vehicles for the comparison, not contributions in
+themselves. The formal definition of the setting, the notation, and the evaluation criteria
+are deferred to Chapter~\ref{ch:problem-formulation}; this section states the problem only informally, to
+fix what is and is not being asked.
+
+\section{Research Questions}\label{sec:rqs}
+
+From this framing we derive three research questions, which the remainder of the thesis sets
+out to answer.
+
+\begin{enumerate}
+    \item \textbf{Scoring metric.} Which measure of single-sample value is most effective for
+    streaming accept/reject decisions: the gradient norm, the loss, the EL2N error proxy, or a
+    product of magnitude and alignment?
+    \item \textbf{Reference direction.} Which reference direction best identifies useful
+    samples when neither checkpoints nor future data are available: a running average of past
+    gradients, an average over the last $K$ gradients, the optimiser's own momentum buffer,
+    the direction of the most recent parameter update, a probe-set reference adapted from
+    TracIn to the checkpoint-free setting, or SCAFFOLD-style control variates
+    \cite{karimireddy2020scaffold} maintained separately per class?
+    \item \textbf{Threshold strategy.} How can accept/reject decisions be made without a fixed
+    budget --- with a fixed threshold, an adaptive threshold that changes as the model learns,
+    or a budget that keeps a fixed fraction of samples?
+\end{enumerate}
+
+The similarity metric, which may be cosine similarity, the dot product, negative Euclidean
+distance, or a covariance-aware Mahalanobis distance, cuts across the first two questions. We
+compare it as part of the alignment machinery rather than as a separate question.
+
+\section{Contributions}\label{sec:contributions}
+
+The contributions of this thesis are the following.
+
+\begin{enumerate}
+    \item We formalise the streaming single-sample accept/reject problem: the setting, its
+    constraints, and the criteria under which a selection method should be judged. To our
+    knowledge, no prior method makes real-time, per-sample training decisions in this form.
+    \item We adapt the gradient dot-product idea at the heart of TracIn \cite{pruthi2020tracin}
+    into a scoring rule that works without checkpoints. Instead of comparing a training
+    gradient against a test gradient at saved checkpoints, we compare each incoming gradient
+    against a reference direction maintained online, which makes the decision real-time and
+    checkpoint-free.
+    \item We show why the obvious form of that reference cannot work. A single direction
+    averaged over all classes is near-orthogonal to every arriving gradient, so the similarity
+    term varies over a narrow band instead of the full range the score was built to use. What
+    this produces is a trade-off rather than a clean failure. Across five such references, the
+    one that detects most of the corruption gives up nearly twenty points of accuracy, and the
+    one that holds its accuracy best detects almost none. A probe-set reference built from clean
+    held-out data, an oracle the streaming setting would not have, lands between the two and
+    resolves neither, which places the limit in the comparison rather than in the quality of the
+    estimate.
+    \item We repair the comparison by moving SCAFFOLD's client-drift correction
+    \cite{karimireddy2020scaffold} from federated clients to classes. Scoring a sample against
+    the drift of its own class, rather than against an average over all of them, recovers
+    97.3\% of the mislabelled MNIST samples within the inspected top 20\% in a single online
+    pass, and 71.8\% when the labels are corrupted by a trained scorer instead of an untrained
+    one. We further show that the correction has to sit inside the accept/reject score: of six
+    variants, the three that correct only the training update invert the ranking and come to
+    prefer the corrupted data.
+    \item We compare the design space systematically across scoring metrics, similarity
+    metrics, reference directions, and threshold strategies, reporting data efficiency,
+    selection rate, training speedup, and noise filtering for each. No prior work compares
+    these choices for the streaming accept/reject setting. The comparison produces a confirmed
+    regime split: no single reference direction wins on both MNIST and CIFAR-10, and both
+    directions of the split hold at $p < 0.05$ over three seeds.
+    \item We identify the condition that governs that split. Detection quality tracks how
+    competent the model already is on the task, and below a point the ranking reverses rather
+    than fading, so corrupted samples are preferred to clean ones. This gives a condition a
+    practitioner can check in advance, in place of a dataset-by-dataset rule of thumb.
+    \item Three further results correct claims this line of work invites. Selective training of
+    this kind buys data efficiency rather than wall-clock speedup, because scoring requires a
+    gradient for every arriving sample, including the ones that are then rejected. The
+    noise-detection quantity usually logged in this setting is a precision, while the published
+    benchmarks it gets compared against are recalls, and reconciling the two moves our MNIST
+    result from an apparent shortfall to a figure above the benchmark. That comparison then
+    fails for a different reason: our corrupted labels are chosen by an untrained network and
+    TracIn's by a converged one, so the two numbers measure detection on different problems and
+    should not be set against each other.
+\end{enumerate}
+
+\section{Summary of Findings}\label{sec:findings-summary}
+
+Several of the results reported here are negative, so it is worth putting the outcome up front
+rather than at the end.
+
+Every reported experiment runs at a 10\% label-noise rate, injected under the protocol used by
+TracIn \cite{pruthi2020tracin}. The label of a corrupted sample is not randomised but set to
+the class the model itself scores highest once the true class is excluded. Corrupted samples
+therefore carry gradients that look like ordinary signal for another class, which is precisely
+the case magnitude-based scoring cannot see. One qualification belongs here rather than in a
+footnote: our injector queries the model before training starts, which concentrates the
+corrupted labels on a few classes. Chapter~\ref{ch:results} reports what the method does when
+that is replaced by a trained scorer.
+
+Against that stream, gradient-norm scoring reaches the highest accuracy of any rule we test
+and detects none of the corruption at all, while the loss- and EL2N-based rules invert the
+trade and catch almost all of it at a cost in accuracy. No single-sample quantity does both.
+The per-class drift-corrected score reaches 93.29\% accuracy with 97.3\% recall of the
+corrupted samples on MNIST while training on roughly half the stream, which is the strongest
+joint result in this work. It does not transfer as one formula. On CIFAR-10 a magnitude-based
+corrected score detects better, and on CIFAR-100, where full-data training reaches only 19.7\%
+accuracy and the filtered run 10.5\%, the ranking inverts altogether.
+
+Measured against the published targets, the outcome is mixed. Both winning pipelines meet
+GraNd's 50\% data-reduction benchmark. MNIST clears TracIn's 93\% noise-detection target
+numerically and CIFAR-10 does not, though the MNIST comparison turns out to rest on an easier
+form of label noise than TracIn used and is better left open than claimed. The GRAD-MATCH
+speedup target fails by a factor rather than a margin, for a reason that is structural rather
+than incidental to any one configuration.
+Chapter~\ref{ch:results} reports each of these in full, and Chapter~\ref{ch:conclusion} states
+what they do and do not establish.
+
+\section{Thesis Outline}\label{sec:outline}
+
+The rest of this thesis is structured as follows. Chapter~\ref{chap:foundations} covers the
+foundations the method rests on --- gradient descent, gradient norm and alignment, and the
+streaming setting --- and then reviews the methods closest to this work, showing for each why
+its dependence on checkpoints or on the full dataset prevents it from being used directly in a
+stream. Chapter~\ref{ch:problem-formulation} defines the streaming accept/reject problem formally and
+fixes the notation and evaluation criteria used throughout. Chapter~\ref{ch:proposed-method} develops
+the proposed method, taking each of the four design choices --- scoring, similarity, reference
+direction, and threshold --- in turn and justifying the options considered.
+Chapter~\ref{ch:implementation} describes the implementation, including how single-sample
+gradients are computed, how the reference direction is maintained online, and the reproduction
+of TracIn used to validate the gradient-influence signal. Chapter~\ref{ch:experimental-setup} specifies the
+datasets, the label-noise protocol, the models, and the baselines. Chapter~\ref{ch:results}
+presents and analyses the experiments, working through the four design choices and returning
+to the research questions. Chapter~\ref{ch:conclusion} summarises what was found, states the
+limitations plainly, and points to future work.

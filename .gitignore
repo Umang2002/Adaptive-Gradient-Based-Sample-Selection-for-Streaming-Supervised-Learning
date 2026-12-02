@@ -1,0 +1,13 @@
+data/
+checkpoints/
+*.pt
+*.pth
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+venv/
+.DS_Store
+wandb/
+*.log
+.ipynb_checkpoints/

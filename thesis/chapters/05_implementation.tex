@@ -1,0 +1,269 @@
+% ============================================================
+% Chapter 5 — Implementation
+% Source of truth: step_thesis/ only.
+% The TracIn reproduction in sec:impl-tracin-reproduction is the one
+% exception: cited as prior work from streaming_thesis/.
+% Inline % comments record the file each claim was read from.
+% ============================================================
+
+\chapter{Implementation}\label{ch:implementation}
+
+\section{Framework and Experimental Infrastructure}\label{sec:impl-framework}
+
+The pipeline is implemented in Python using PyTorch (\texttt{torch}~$\geq$~2.0.0,
+\texttt{torchvision}~$\geq$~0.15.0) as the sole training and autograd framework.
+% requirements.txt
+Supporting libraries are limited to NumPy and SciPy (numerical operations and the
+paired significance testing described below), scikit-learn, Matplotlib, PyYAML for
+experiment configuration, tqdm, and an optional Weights~\&~Biases integration that
+activates only when a run is launched with \texttt{use\_wandb=True}. Every reported
+result is written to disk independently of that integration, so no number in this
+thesis depends on it.
+% src/eval/runner.py — wandb calls are all gated behind self.use_wandb
+Device selection follows a fixed fallback order, CUDA then Apple's Metal backend
+(\texttt{mps}) then CPU, resolved once per run and used unchanged throughout.
+% experiments/phase1_prototype.py get_device()
+
+\paragraph{Repository layout.} The codebase separates the \emph{decision logic}
+(what score a sample gets, what direction it is compared against, what the
+accept/reject rule is) from the \emph{orchestration logic} (how the stream is
+iterated and evaluated), so that any combination of the four design axes of
+Chapter~\ref{ch:proposed-method} can be assembled without touching the training
+loop:
+
+\begin{verbatim}
+step_thesis/
+|-- src/
+|   |-- models/       CNN, CifarCNN3, ResNet (see Sec. 5.5)
+|   |-- datasets/     MNIST, CIFAR-10, CIFAR-100 loaders (torchvision)
+|   |-- streaming/    stream_train loop, data_stream, noise_injector
+|   |-- methods/      scoring metrics
+|   |-- reference/    reference-direction variants
+|   |-- similarity/   similarity metrics
+|   |-- threshold/    accept/reject strategies
+|   `-- eval/         metric logging + plotting (EvalRunner)
+|-- experiments/      one runnable script per phase / sweep
+|-- configs/          base.yaml + per-phase YAML overrides
+|-- results/          per-run metrics.json, plots, living phase docs
+|-- progress/         phase_log.md, results_summary.md
+`-- tests/
+\end{verbatim}
+
+\paragraph{Configuration.} Every run is driven by a YAML configuration rather than
+by hard-coded constants. \texttt{configs/base.yaml} fixes the values that hold
+across the whole pipeline, and per-phase files override only the keys that differ.
+Two settings hold for every experiment reported here and are worth stating once:
+\texttt{training.batch\_size: 1}, which is true one-sample-at-a-time streaming, and
+\texttt{model.norm: none} for the CNN models, since BatchNorm is undefined at batch
+size 1 (Section~\ref{sec:impl-gradient-computation}).
+% configs/base.yaml
+
+\paragraph{Reproducibility.} A single \texttt{set\_seed()} routine seeds Python's
+\texttt{random}, NumPy and PyTorch at the start of every run, with the seed itself a
+config value defaulting to \texttt{42}. Where a decision between two competing
+methods was close, the comparison was re-run over three seeds (\texttt{42, 7, 123})
+and settled with a paired significance test rather than on a single run. This is how
+the choice between the two surviving SCAFFOLD scoring variants
+(Section~\ref{sec:impl-reference-direction}) was made on both MNIST and CIFAR-10, and
+three seeds is the evidentiary bar this thesis applies before a result is reported as
+a finding.
+% experiments/multiseed_gate.py
+
+\paragraph{Outputs.} Every experiment script writes to its own
+\texttt{results/phase\{N\}\_\{name\}/\{tag\}/} directory. An \texttt{EvalRunner}
+instance owns logging for the duration of a run: it records the per-step score,
+accept/reject decision and true noise label for every streamed sample, evaluates on
+the held-out test set every \texttt{eval.log\_every} samples (default 1000), and on
+completion writes a single \texttt{metrics.json} carrying selection rate, final test
+accuracy, the full accuracy-versus-samples-seen curve, wall-clock training time and
+noise recovery at the top-20\% cutoff, alongside a learning-curve plot.
+% src/eval/runner.py
+
+\section{Single-Sample Gradient Computation}\label{sec:impl-gradient-computation}
+
+The streaming loop (\texttt{src/streaming/loop.py}, \texttt{stream\_train}) performs
+exactly one forward and backward pass per incoming sample, in the order drawn in
+Figure~\ref{fig:stream-loop}: \texttt{zero\_grad()}, forward, loss,
+\texttt{backward()}, extract $g_i$, score, accept or reject, and only on accept
+\texttt{optimizer.step()}. The data stream
+(\texttt{src/streaming/data\_stream.py}) yields one $(x_i, y_i)$ pair per iteration
+with a leading batch dimension of 1, so batch size 1 is the literal shape of every
+tensor reaching the model rather than an approximation of the single-sample $g_i$
+defined in Section~\ref{sec:notation}.
+
+\begin{verbatim}
+optimizer.zero_grad()
+out  = model(x)                  # x: (1, C, H, W)
+loss = criterion(out, y)
+loss.backward()
+gi   = last_layer_grad(model)    # flattened fc.weight.grad
+\end{verbatim}
+% src/streaming/loop.py, src/methods/gradient.py
+
+$g_i$ is the gradient of the final linear (\texttt{fc}) layer's weight matrix only,
+flattened to a single vector (\texttt{src/methods/gradient.py},
+\texttt{last\_layer\_grad}). Section~\ref{sec:method-overview} fixed this as an
+implementation choice rather than an experimental axis, and the implementation
+follows: the full-gradient, random-projection and penultimate-embedding
+representations named in the pipeline design were not built, and no result here uses
+them. Two reasons carry the decision. It keeps every per-sample operation, the
+similarity against the reference and the reference update, cheap and bounded by the
+classifier head rather than by the full network. And it mirrors TracIn's own use of
+last-layer gradients as a proxy for full-model influence
+(Section~\ref{sec:impl-tracin-reproduction}). Concretely this gives a
+5{,}120-dimensional $g_i$ for the MNIST CNN (\texttt{fc}:
+$32\!\times\!4\!\times\!4 \to 10$) and a 20{,}480-dimensional $g_i$ for the CIFAR-10
+\texttt{CifarCNN3} model (\texttt{fc}: $2048 \to 10$).
+% src/models/cnn.py
+
+BatchNorm is excluded from the CNN models (\texttt{model.norm: none}) because its running
+statistics are undefined at batch size 1. Section~\ref{sec:setup-models} gives the
+argument and the batch-independent alternatives the model class provides.
+% src/models/cnn.py; configs/base.yaml, configs/cifar.yaml; src/models/resnet.py
+
+\section{Maintaining the Reference Direction Online}\label{sec:impl-reference-direction}
+
+All reference-direction variants share one interface: an \texttt{update(...)} method
+called only from inside the \texttt{if accept:} branch of \texttt{stream\_train} via
+an \texttt{on\_accept} callback, a \texttt{direction} property returning the current
+reference, and a \texttt{ready} flag that stays \texttt{False} until at least one
+accepted sample has been folded in. The accept-only update rule of
+Equation~\ref{eq:update-rule} is therefore enforced at the loop level rather than kept as
+a documented convention. While \texttt{ready} is \texttt{False}, and for the warm-up
+window described in Section~\ref{sec:setup-models}, every sample is accepted
+unconditionally and scored by gradient norm alone, so the reference has something to
+accumulate before it is first queried.
+% src/streaming/loop.py; experiments/phase5_reference.py (warmup=200)
+
+Table~\ref{tab:ref-implementations} lists the six implementations behind the
+candidates of Section~\ref{sec:reference-direction}.
+
+\begin{table}[htbp]
+\centering
+\caption{The six reference-direction implementations and what each maintains. All are
+$O(\dim)$ in memory except recent-$K$, which holds $K$ vectors, and the SCAFFOLD
+family, which holds one vector per observed class.}
+\label{tab:ref-implementations}
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}llp{5.1cm}@{}}
+\toprule
+Candidate & File / class & What it maintains \\
+\midrule
+Running mean & \texttt{average\_grads.py}, \texttt{RunningMeanRef}
+  & Online mean over all accepted gradients. \\
+Recent-$K$ & \texttt{recent\_grads.py}, \texttt{RecentKRef}
+  & Deque of the last $K{=}50$ accepted gradients; reference is their mean. \\
+Momentum buffer & \texttt{adam\_moment.py}, \texttt{AdamMomentRef}
+  & Reads the optimiser's momentum buffer for the \texttt{fc} weight directly. All
+    runs use SGD with momentum 0.9, so this tracks the SGD momentum term, which
+    plays the role Adam's first moment would. \\
+Parameter updates & \texttt{param\_updates.py}, \texttt{ParamUpdatesRef}
+  & Online mean of accepted weight deltas $\Delta w$, captured by hooks around
+    \texttt{optimizer.step()}. \\
+Probe set & \texttt{probe\_set.py}, \texttt{ProbeSetRef}
+  & Last-layer gradient on a fixed batch of 256 held-out samples, refreshed every
+    500 accepted samples to keep the per-step cost $O(1)$. \\
+SCAFFOLD family & \texttt{scaffold.py}
+  & Five per-class control-variate classes (Section~\ref{sec:reference-direction}),
+    plus \texttt{WelfordVar} for the variance-aware scoring variants. \\
+\bottomrule
+\end{tabular}
+\end{table}
+% experiments/phase5_reference.py — make_avg / make_recentk / make_adam /
+% make_deltaw / make_probe factories, K_BUF, PROBE_N=256, refresh_every=500
+
+Two details of that table deserve expanding. The probe-set entry is the implementation
+behind the pipeline's TracIn-inspired option.
+The SCAFFOLD entry is a dedicated track rather than a single variant, tried in
+sequence after an initial per-class running-mean formulation stayed near 0\% noise
+recovery. Its five classes are \texttt{ScaffoldRef} (per-class online mean $c_k$ and
+the corrected direction $g_i - c_k + c_{\text{global}}$), \texttt{ScaffoldOptionII}
+(Karimireddy's Option~II, with $c_k$ estimated from parameter drift $\Delta\theta/\eta$
+rather than from raw gradients), \texttt{ScaffoldEMA} (a single global variate under a
+damped update), \texttt{ScaffoldRound} (per-class variate with the global variate
+frozen between refreshes) and \texttt{TwoTimescaleRef} (a fast and slow per-class EMA
+pair whose difference estimates that class's current drift). These five classes are
+exercised through eight named scoring configurations, of which
+Section~\ref{sec:results-reference} compares six.
+% experiments/phase5_reference.py SCAFFOLD_REFS (8 entries); src/reference/scaffold.py (5 classes + WelfordVar)
+
+One mechanism from the pipeline design was not carried into the implementation. A
+streaming-PCA warm-up based on Oja's rule was written but never used: every reported run
+takes the simpler accept-all warm-up instead, which needs no extra state and no second
+hyperparameter.
+% src/reference/ojas_warmup.py — zero imports found repo-wide
+
+The two forms of the combined score defined in Section~\ref{sec:scoring-metrics} live
+in different places in the code, and which one a run uses follows from which script
+it came from. The rescaled form of Equation~\ref{eq:rescaled-score} is
+\texttt{src/methods/combined\_score.py} and is what the Phase~1 prototype used. The
+raw signed product of Equation~\ref{eq:combined-score} is computed inline by the
+scorer in \texttt{experiments/phase5\_reference.py}. Every result this thesis carries
+forward as a finding comes from the second of these. The first appears once, in the
+paired comparison of Section~\ref{sec:results-bottleneck}, where the difference between
+the two forms is itself the measurement.
+% src/methods/combined_score.py; experiments/phase5_reference.py run_one() scorer
+
+\section{Baseline Reproduction: TracIn Self-Influence}\label{sec:impl-tracin-reproduction}
+
+Before the \texttt{step\_thesis/} pipeline existed, a TracIn self-influence
+reproduction was carried out on MNIST as prototyping work, to check that a
+gradient-based influence signal separates mislabelled from clean samples at all
+before an online method was built around the same idea. It is reported here as cited
+prior work motivating the design rather than as part of this implementation. The
+reproduction trained a 784-256-128-64-10 MLP, saved five checkpoints at epochs 20,
+50, 80, 110 and 140, and computed the TracInCP self-influence score
+$\sum_i \eta_i \, \| \nabla \ell(w_{t_i}, z) \|^2$ across those checkpoints for every
+training sample. Noise was injected under the same adversarial rule this thesis uses:
+for a fixed fraction of samples the label is flipped to the model's highest-scoring
+\emph{wrong} class, never to a random one. One step of that procedure differs, and the
+difference carries into Section~\ref{sec:results-noise-protocol}. The reproduction
+trains a clean model first and reads the wrong-class predictions off that, while this
+thesis's \texttt{NoiseInjector} queries the run's own model at initialisation, because
+the injector is constructed before the first optimisation step
+(Section~\ref{sec:setup-noise-protocol}). The rule is shared. The network supplying the
+predictions is not.
+% streaming_thesis/paper_implementations/tracin/reproduce_results.py
+%   inject_noise_tracin_protocol() trains a clean model before relabelling;
+%   src/streaming/noise_injector.py relabels from the model at initialisation.
+
+That reproduction recovered 93\% of mislabelled MNIST samples within the top-20\%
+inspection slice, against the 98\% the original paper reports, a gap attributable to
+using checkpointed TracInCP rather than the paper's every-step formulation. The
+93\% figure is the benchmark line the noise-filtering evaluation of
+Chapter~\ref{ch:results} is measured against. Two properties of it govern how that
+comparison may be read. It is a recall in the sense of
+Equation~\ref{eq:noise-recall}, not a precision, which is what
+Section~\ref{sec:setup-evaluation} turns on. And it was measured on labels a trained
+model assigned, which is what Section~\ref{sec:results-noise-protocol} turns on.
+
+\section{Implementation Scope}\label{sec:impl-scope}
+
+Two components exist in the codebase but sit outside the reported comparisons, and
+they sit outside for different reasons.
+
+The residual architecture is implemented and has been run. \texttt{src/models/resnet.py}
+holds an 18-layer CIFAR variant with a $3\!\times\!3$ stem, 11.17M parameters and
+GroupNorm in place of BatchNorm, and \texttt{experiments/resnet\_cifar.py} exercised it
+on CIFAR-10 under the same stream, noise protocol and threshold as the CNN runs. Those
+runs stand at a single seed. Section~\ref{sec:impl-framework} set three seeds and a
+paired test as the bar a result has to clear before this thesis reports it as a
+finding, and a single-seed run does not clear it, so the residual numbers are held back
+rather than reported alongside the three-seed comparisons. What the run does establish
+is that nothing in the method is specific to a plain convolutional stack: the same
+last-layer extractor, the same per-class references and the same threshold run
+unchanged against an 11M-parameter residual network. Chapter~\ref{ch:conclusion}
+returns to what completing the seed sweep would settle.
+
+The remaining gaps are genuine. Full-gradient and random-projected gradient
+representations were not built (Section~\ref{sec:impl-gradient-computation}), and no
+pretrained-weights flag exists, which follows the scope set in
+Section~\ref{sec:streaming-setting}: every run trains from scratch, the harder of the two
+regimes. The determinantal diversity score and the reducible-loss criterion of Mindermann
+et al.~\cite{mindermann2022rholoss} are named in the design and were not implemented. The
+forgetting score of Toneva et al.~\cite{toneva2019forgetting} was dropped earlier, at the
+design stage: it counts how often a sample flips from correctly to incorrectly classified
+across epochs, and a single-pass stream never revisits a sample, so the quantity is not
+defined here.
+% file sizes and import greps verified directly; results/phase9_evaluate/PHASE9.md

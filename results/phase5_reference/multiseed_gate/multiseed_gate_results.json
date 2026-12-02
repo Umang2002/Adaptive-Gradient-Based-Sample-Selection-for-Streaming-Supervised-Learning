@@ -1,0 +1,108 @@
+{
+  "raw": {
+    "mnist": {
+      "drift_conflict": [
+        {
+          "seed": 42,
+          "acc": 0.9329,
+          "rec20": 0.4863
+        },
+        {
+          "seed": 7,
+          "acc": 0.9382,
+          "rec20": 0.4868
+        },
+        {
+          "seed": 123,
+          "acc": 0.9363,
+          "rec20": 0.4819
+        }
+      ],
+      "corrected_magnitude": [
+        {
+          "seed": 42,
+          "acc": 0.7858,
+          "rec20": 0.407
+        },
+        {
+          "seed": 7,
+          "acc": 0.8277,
+          "rec20": 0.4302
+        },
+        {
+          "seed": 123,
+          "acc": 0.8246,
+          "rec20": 0.4159
+        }
+      ]
+    },
+    "cifar10": {
+      "drift_conflict": [
+        {
+          "seed": 42,
+          "acc": 0.4632,
+          "rec20": 0.112
+        },
+        {
+          "seed": 7,
+          "acc": 0.4195,
+          "rec20": 0.1128
+        },
+        {
+          "seed": 123,
+          "acc": 0.4363,
+          "rec20": 0.1091
+        }
+      ],
+      "corrected_magnitude": [
+        {
+          "seed": 42,
+          "acc": 0.4578,
+          "rec20": 0.1504
+        },
+        {
+          "seed": 7,
+          "acc": 0.3274,
+          "rec20": 0.1393
+        },
+        {
+          "seed": 123,
+          "acc": 0.4874,
+          "rec20": 0.1439
+        }
+      ]
+    }
+  },
+  "summary": {
+    "mnist": {
+      "drift_conflict_rec20": [
+        0.4863,
+        0.4868,
+        0.4819
+      ],
+      "corrected_magnitude_rec20": [
+        0.407,
+        0.4302,
+        0.4159
+      ],
+      "t_stat": 10.220066807361318,
+      "p_value": 0.009438646442081448,
+      "verdict": "SIGNIFICANT (p<0.05)"
+    },
+    "cifar10": {
+      "drift_conflict_rec20": [
+        0.112,
+        0.1128,
+        0.1091
+      ],
+      "corrected_magnitude_rec20": [
+        0.1504,
+        0.1393,
+        0.1439
+      ],
+      "t_stat": -9.432140447799306,
+      "p_value": 0.011054304942890633,
+      "verdict": "SIGNIFICANT (p<0.05)"
+    }
+  }
+}

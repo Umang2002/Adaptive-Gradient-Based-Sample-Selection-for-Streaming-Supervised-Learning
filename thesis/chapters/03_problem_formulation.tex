@@ -1,0 +1,93 @@
+\chapter{Problem Formulation}\label{ch:problem-formulation}
+
+\section{The Streaming Accept/Reject Setting}\label{sec:streaming-setting}
+
+Consider a model that is trained while the data is still arriving. Labelled samples $(x_i, y_i)$ come in one at a time, each seen exactly once, and the moment a sample arrives the learner must decide whether to train on it or discard it. The decision is final: a rejected sample is gone, an accepted sample cannot be un-trained, and there is no buffer to park one in until later. When the learner decides on sample $i$ it knows nothing about sample $i+1$. As Section~\ref{sec:positioning} showed, this removes the resources every existing selection method depends on, leaving only the current parameters and the samples already seen, and it removes post-hoc repair as well, since by the time a harmful sample could be identified in retrospect it has already changed the model.
+
+The stream length is unknown in advance, and that rules out any acceptance rule stated over the stream as a whole. Keeping the best $k$ samples, or the top $p$ percent of everything that will ever arrive, presupposes knowing how many samples there will be. It does not rule out a budget applied to a trailing window. A rule that keeps the top $p$ percent of the last $K$ scores needs only those $K$ numbers, and it is admissible for the same reason a running average is, because its memory does not grow with the stream. The distinction matters, since the threshold strategies compared in Chapter~\ref{ch:proposed-method} include exactly this windowed form.
+
+Of the two regimes described in Section~\ref{sec:streaming-online}, this thesis runs the from-scratch one, where $\theta_0$ is random and the model is built entirely from accepted samples. That is the regime putting real pressure on the reference direction, since early in the stream any online estimate of a useful direction is unreliable exactly when the decisions matter most.
+
+One property of the setting shapes everything that follows: accepting a sample changes the model, and the changed model changes every decision after it. The gradients of future samples are computed on parameters that the selection policy itself produced, so selection and learning are coupled and the policy never evaluates samples against a fixed model. This feedback loop separates the streaming problem from static data valuation and returns in the analysis of Chapter~\ref{ch:results}.
+
+\section{Notation and Definitions}\label{sec:notation}
+
+Let $\mathcal{X}$ denote the input space and $\mathcal{Y}$ the label space, and let $\mathcal{Z} = \mathcal{X} \times \mathcal{Y}$ be the space of labelled samples. The stream is an ordered sequence $S = \big( (x_1, y_1), (x_2, y_2), \ldots \big)$ with $(x_i, y_i) \in \mathcal{Z}$, where the index $i$ counts arriving samples. As established in Section~\ref{sec:streaming-setting}, the total length of $S$ is not known to the learner.
+
+The model is a predictor $f_\theta : \mathcal{X} \rightarrow \mathcal{Y}$ parameterised by a weight vector $\theta \in \mathbb{R}^p$. We write $\theta_i$ for the parameters at the moment sample $i$ arrives, that is, \emph{before} the decision on sample $i$ is made. Performance on a single sample is measured by a loss function $\ell : \mathbb{R}^p \times \mathcal{Z} \rightarrow \mathbb{R}$, so that $\ell(\theta; x, y)$ is the loss of the model $f_\theta$ on the sample $(x, y)$.
+
+The central object of this thesis is the per-sample gradient
+\begin{equation}\label{eq:sample-gradient}
+g_i = \nabla_\theta \, \ell(\theta_i; x_i, y_i) \in \mathbb{R}^p,
+\end{equation}
+the gradient of the loss on the arriving sample with respect to the current parameters. Intuitively, $g_i$ is how sample $i$ wants to change the model: its norm $\lVert g_i \rVert$ says how much change the sample demands, and its direction says which way it pushes the parameters. Both pieces are used separately in Chapter~\ref{ch:proposed-method}, since the norm alone recovers the GraNd criterion and the direction is what our method adds.
+
+To judge whether the direction of $g_i$ is useful, it is compared against a reference direction $r_i \in \mathbb{R}^p$, a vector the learner maintains online from information gathered up to sample $i$. The reference acts as a compass: it encodes the learner's current estimate of where a beneficial parameter update should point. What the compass is built from is the open question of this thesis. The candidates carried forward are a running mean of all past gradients, an average over the last $K$, the optimiser's own momentum buffer, the direction of recent parameter updates, SCAFFOLD-style control variates, and a probe-set reference adapted from TracIn, all defined in Section~\ref{sec:reference-direction}. In this chapter, $r_i$ remains abstract.
+
+The agreement between the sample gradient and the reference is measured by a similarity function $\mathrm{sim} : \mathbb{R}^p \times \mathbb{R}^p \rightarrow \mathbb{R}$, yielding the score $s_i = \mathrm{sim}(g_i, r_i)$. Higher scores mean better agreement. Concrete choices of $\mathrm{sim}$, namely cosine similarity, the dot product, negative Euclidean distance and a covariance-aware Mahalanobis distance, are compared in Section~\ref{sec:similarity-metrics}. The score is tested against a threshold $\tau_i \in \mathbb{R}$, which may itself change over the course of the stream, giving the binary decision
+\begin{equation}\label{eq:decision-rule}
+a_i = \mathds{1}\!\left[\, s_i > \tau_i \,\right] \in \{0, 1\},
+\end{equation}
+where $a_i = 1$ means the sample is accepted and $a_i = 0$ means it is rejected.
+
+The decision determines how the learner's state evolves. If sample $i$ is accepted, the model performs a gradient step with learning rate $\eta$ and the reference direction is updated with the new gradient:
+\begin{equation}\label{eq:update-rule}
+\theta_{i+1} =
+\begin{cases}
+\theta_i - \eta \, g_i & \text{if } a_i = 1,\\[2pt]
+\theta_i & \text{if } a_i = 0,
+\end{cases}
+\end{equation}
+and analogously $r_{i+1}$ is obtained from $r_i$ and $g_i$ only when $a_i = 1$; rejected samples leave both the model and the reference untouched. Equation~\eqref{eq:update-rule} is written as plain gradient descent for legibility. Every run reported here uses SGD with momentum $0.9$ (Section~\ref{sec:setup-models}), so the accepted gradient enters through a momentum buffer rather than being applied directly. Nothing in the analysis depends on which of the two is used, since the decision is taken on $g_i$ before the step. The coupling described in Section~\ref{sec:streaming-setting} is visible directly in Equation~\eqref{eq:update-rule}: every accepted sample changes $\theta$, and through $\theta$ it changes every future $g_i$ and therefore every future decision. Finally, we write $\mathcal{A} = \{\, i : a_i = 1 \,\}$ for the index set of accepted samples; the evaluation criteria of Section~\ref{sec:evaluation-criteria} are defined over this set.
+
+Figure~\ref{fig:stream-loop} puts the whole decision together, and shows one thing the equations state without emphasising: $g_i$ has to exist before Equation~\eqref{eq:decision-rule} can be evaluated, so every arriving sample is paid for with a forward and a backward pass whether it is accepted or not. Rejection saves the optimiser step and nothing else.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\textwidth]{Figures/fig9_pipeline_diagram.pdf}
+    \caption{The per-sample decision loop of Equations~\eqref{eq:decision-rule}
+    and~\eqref{eq:update-rule}. A sample arrives, one forward and one backward pass
+    produce the gradient $g_i$, and the score is compared against $\tau$. Accepting
+    takes an optimiser step and folds $g_i$ into the reference $r$, which then shapes
+    the score of the next sample; rejecting leaves both untouched. The gradient is
+    computed for every streamed sample, including the rejected ones.}
+    \label{fig:stream-loop}
+\end{figure}
+
+\section{Evaluation Criteria}\label{sec:evaluation-criteria}
+
+All four criteria are computed after the fact, once a finite prefix of the stream has been processed. Let $N$ be the number of samples seen, so $\mathcal{A} \subseteq \{1, \ldots, N\}$ is the accepted set from Section~\ref{sec:notation}, and write $\mathrm{acc}(\theta)$ for the accuracy of $f_\theta$ on a held-out test set that is never part of the stream. The point of comparison is a \emph{full-training baseline}: the same model and the same stream order, with every sample accepted. It was run for MNIST and CIFAR-100 but not for CIFAR-10, which is why the speedup criterion below is reported for those two datasets only (Section~\ref{sec:setup-evaluation}). Its final parameters are $\theta^{\text{full}}$, and those produced by a filtering policy are $\theta^{\text{filt}}$.
+
+\paragraph{Selection rate.} The selection rate is the fraction of arriving samples the policy accepts,
+\begin{equation}\label{eq:selection-rate}
+\rho = \frac{|\mathcal{A}|}{N} \in [0, 1].
+\end{equation}
+A lower $\rho$ means more aggressive filtering. The selection rate is not a quality measure on its own, since it says how much data was used rather than how well it was chosen, but the two following metrics are only meaningful when reported together with it.
+
+\paragraph{Data efficiency.} Data efficiency asks whether the policy reaches comparable accuracy from fewer samples. We define it as the accuracy retained relative to the baseline,
+\begin{equation}\label{eq:data-efficiency}
+E = \frac{\mathrm{acc}(\theta^{\text{filt}})}{\mathrm{acc}(\theta^{\text{full}})},
+\end{equation}
+reported jointly with the selection rate at which it was achieved. A statement of the form ``$E = 0.95$ at $\rho = 0.4$'' reads: the policy kept $95\%$ of the baseline accuracy while training on $40\%$ of the data. Reporting $E$ without $\rho$ is meaningless, since accepting everything gives $E = 1$ trivially. The result tables of Chapter~\ref{ch:results} list raw accuracy and selection rate rather than the ratio, which carries the same information while keeping the baseline visible.
+
+\paragraph{Training speedup.} Filtering saves the cost of the skipped gradient updates, but scoring is not free, since Figure~\ref{fig:stream-loop} requires $g_i$ for every arriving sample. The speedup is therefore defined over total wall-clock time, overhead included,
+\begin{equation}\label{eq:speedup}
+\sigma = \frac{T_{\text{full}}}{T_{\text{filt}}},
+\end{equation}
+where $T_{\text{full}}$ is the wall-clock time of the baseline and $T_{\text{filt}}$ that of the filtered run including all scoring. Defining $\sigma$ over the update steps alone would overstate the benefit; the honest quantity is the net saving after paying for the decisions. The measurement protocol and hardware are specified in Chapter~\ref{ch:experimental-setup}.
+
+\paragraph{Noise filtering.} For experiments with injected label noise, let $\mathcal{M} \subseteq \{1, \ldots, N\}$ be the indices of mislabelled samples and $\mathcal{C} = \{1, \ldots, N\} \setminus \mathcal{M}$ the clean ones. Following TracIn, detection quality is measured on the score ranking rather than on the accept/reject decision, which makes it comparable with the published targets. Sorting the stream by $s_i$ and inspecting the lowest-scoring fraction $k$ of it, the recovery is the share of corrupted samples that inspection finds,
+\begin{equation}\label{eq:noise-recall}
+R@k = \frac{\big|\{\, i \in \mathcal{M} : s_i \text{ among the lowest } kN \text{ scores} \,\}\big|}{|\mathcal{M}|},
+\end{equation}
+a recall, with $k = 0.2$ in all experiments. The same inspection also has a precision, the share of inspected samples that turn out to be corrupted, and the two are easy to confuse. At a noise rate of $10\%$ with $k = 0.2$ they are related exactly by $R@k = 2 \times \text{precision}$, so precision cannot exceed $0.5$ however good the ranking is, and comparing a precision against a published recall understates the method by a factor of two. Chapter~\ref{ch:results} reports recall throughout.
+
+A ranking says nothing about what the policy did with the samples, so it is paired with the acceptance rates
+\begin{equation}\label{eq:accept-rates}
+F_{\text{noise}} = \frac{|\{\, i \in \mathcal{M} : a_i = 0 \,\}|}{|\mathcal{M}|},
+\qquad
+F_{\text{clean}} = \frac{|\{\, i \in \mathcal{C} : a_i = 1 \,\}|}{|\mathcal{C}|},
+\end{equation}
+the fraction of mislabelled samples the policy rejects and the fraction of correctly labelled ones it keeps. Reporting $F_{\text{noise}}$ alone has an obvious loophole, since a policy that rejects everything achieves $F_{\text{noise}} = 1$ while learning nothing. A good filter has both rates high, rejecting the poison without starving the model.
+
+The four criteria pull against each other. Aggressive filtering improves noise rejection and speedup but risks data efficiency; permissive filtering protects accuracy but lets mislabelled samples through. No single number decides which policy is best, and we make no attempt to collapse the four into one. Chapter~\ref{ch:results} reports them side by side and treats a method as strong when it matches the data efficiency of norm-based selection while clearly beating it on noise filtering, which is the central empirical claim this thesis sets out to test.

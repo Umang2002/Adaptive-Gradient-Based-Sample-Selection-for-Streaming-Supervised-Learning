@@ -1,0 +1,345 @@
+% ============================================================
+% Chapter 6 — Experimental Setup
+% Every numeric claim carries a trailing % comment naming the file it was read from,
+% so the chapter stays auditable. These do not render and can stay in the final compile.
+% Requires: \usepackage{booktabs}, \usepackage{graphicx}, \usepackage{makecell}
+% ============================================================
+
+\chapter{Experimental Setup}\label{ch:experimental-setup}
+
+This chapter fixes everything that the experiments in Chapter~\ref{ch:results} vary against. It
+covers the three datasets, the label-noise protocol, the models, the baselines, and the four
+evaluation metrics. The streaming constraint rules out several conventional choices, and parts of the
+planned experimental grid were never run. Each section therefore states not only what was configured
+but what was held fixed and what was left undone.
+
+\section{Datasets (MNIST, CIFAR-10, CIFAR-100)}\label{sec:setup-datasets}
+
+Three image-classification datasets are used, in increasing order of difficulty.
+MNIST~\cite{lecun1998mnist} is a task the model nearly solves. CIFAR-10 and
+CIFAR-100~\cite{krizhevsky2009cifar} are tasks on which a small convolutional network is,
+respectively, moderately competent and barely above chance. That spread matters more than any single
+dataset result, for reasons given in Section~\ref{sec:results-cifar100}.
+
+Every dataset is consumed the same way. The training set is wrapped as a raw \texttt{Dataset} rather
+than a \texttt{DataLoader}, because the stream reads it one index at a time
+(\texttt{src/streaming/data\_stream.py}). Indices are shuffled once with a seeded generator, then
+each index is yielded exactly once. The stream length therefore equals the training-set size, and no
+sample is ever seen twice. There is one pass, so there is no epoch beyond it.
+
+Preprocessing is \texttt{ToTensor()} followed by \texttt{Normalize}, and nothing else. There are no
+random crops and no flips. This follows from the streaming setting rather than from oversight.
+Augmentation would require deciding how many views of a sample the stream may see, and the premise of
+this work is that it sees one. Table~\ref{tab:datasets} gives the resulting configuration.
+
+\begin{table}[htbp]
+\centering
+\caption{Dataset configuration. All three are consumed as a single shuffled pass at batch size 1,
+with no augmentation. The gradient dimension is the size of the final layer's weight matrix, which is
+the only tensor differentiated for scoring (Section~\ref{sec:setup-models}).}
+\label{tab:datasets}
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}lrrrrl@{}}
+\toprule
+Dataset & \makecell[r]{Train\\(= stream)} & Test & Classes & \makecell[r]{Grad.\\dim.} &
+\makecell[l]{Normalisation\\(mean / std)} \\
+\midrule
+MNIST     & 60{,}000 & 10{,}000 & 10  & 5{,}120   &
+  \makecell[l]{0.1307\\0.3081} \\
+CIFAR-10  & 50{,}000 & 10{,}000 & 10  & 20{,}480  &
+  \makecell[l]{(0.4914, 0.4822, 0.4465)\\(0.2470, 0.2435, 0.2616)} \\
+CIFAR-100 & 50{,}000 & 10{,}000 & 100 & 204{,}800 &
+  \makecell[l]{(0.5071, 0.4865, 0.4409)\\(0.2673, 0.2564, 0.2762)} \\
+\bottomrule
+\end{tabular}
+\end{table}
+% src/datasets/{mnist,cifar10,cifar100}.py; src/models/cnn.py
+
+Test accuracy is measured on the full test set in batches of 256, every 1{,}000 streamed samples and
+once at the end of the stream. Each run stores the resulting trace as \texttt{test\_acc\_curve} and
+the last value as \texttt{final\_test\_acc}.
+% configs/base.yaml (eval.log_every: 1000); src/eval/runner.py
+
+\paragraph{Coverage.} MNIST and CIFAR-10 carry the full experimental programme. CIFAR-100 was added
+late, as a breadth check on the pipeline that had already been chosen, and ran at one seed.
+Section~\ref{sec:results-cifar100} reports it as a mechanism finding rather than a validated result.
+% results/cifar100_breadth/CIFAR100.md
+
+\section{Label-Noise Injection Protocol}\label{sec:setup-noise-protocol}
+
+The selection rule is judged on whether it rejects mislabelled samples, so mislabelled samples have
+to be created. We follow the protocol used by TracIn~\cite{pruthi2020tracin}. Instead of picking a
+wrong label at random, the injector picks the class the model itself rates highest once the true
+class is excluded. For each corrupted index, the model runs in inference mode, the true-class logit
+is set to $-\infty$, and the argmax over the rest becomes the stored label.
+
+\begin{verbatim}
+logits = model(x.unsqueeze(0)).squeeze(0)
+logits[y_true] = -float('inf')     # mask the true class
+new_label = logits.argmax().item() # highest-scoring wrong class
+\end{verbatim}
+% src/streaming/noise_injector.py
+
+This choice sets the difficulty of the task. A random wrong label produces a gradient unrelated to
+any class structure, which is easy to catch by magnitude alone. An adversarial wrong label produces a
+gradient that looks like genuine signal for a plausible class. That is the case gradient-norm scoring
+cannot see, and it is what the reference-direction methods of Chapter~\ref{ch:results} are built to
+catch. Figure~\ref{fig:noise-injection} shows real relabelled samples.
+
+One detail differs from the obvious reading of the protocol, and it shapes how the noise-detection
+results should be read. The network supplying the predictions is the run's own model at random
+initialisation, not a separately trained scorer, because the injector is built before the first
+optimisation step. An untrained network's logits are governed by the random initialisation of the
+classifier rows rather than by the image in front of it. Measured over 2{,}000 MNIST inputs at seed
+42, the mean logits of the two highest-scoring classes differ by 0.130 while the input-driven
+variation within a class has a standard deviation of 0.092, so the arg max is close to a constant
+function of the weights. Before the true class is masked, class 1 wins for 81.5\% of all inputs and
+only five of the ten classes ever win at all.
+
+Masking the true class barely disturbs that. It can only promote a runner-up, so a few more classes
+receive labels than win outright, and the distribution stays lopsided. Samples of any class other
+than 1 are relabelled 1, which accounts for 73.2\% of the corruption; samples whose true class is 1
+fall through to the runner-up 7, a further 18.3\%; class 5 takes 6.7\%. Classes 0, 3 and 8 receive no
+corrupted labels at all. Which class dominates depends on the seed, since the initialisation does: seed 7 concentrates on
+class 0 and seed 123 on class 7. The shape is the same in each case, with roughly 98\% of the
+corruption landing on three classes and three classes going unused.
+% src/streaming/noise_injector.py; experiments/noise_protocol_check.py
+
+What this produces is therefore not the adversarial confusion the protocol was designed for. TracIn
+relabels against a converged model, so a corrupted sample carries a label that is genuinely plausible
+for its image. Here an image of a 3 is labelled 1 because row 1 of an untrained weight matrix
+happened to initialise high, which is closer to structured random noise than to an adversarial
+choice. Section~\ref{sec:results-noise-protocol} measures what the difference costs by re-running the
+injector against a trained scorer, and Section~\ref{sec:results-benchmarks} carries the consequence
+into the comparison against TracIn's published figure.
+% src/streaming/noise_injector.py; experiments/phase0_baseline.py, experiments/phase5_reference.py
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\textwidth]{Figures/fig10_noise_injection.pdf}
+\caption{Label noise on real samples, true class before the arrow and injected class after it. The
+concentration described above is visible in the examples themselves: all six MNIST substitutions
+shown here land on class 1 or class 7.}
+\label{fig:noise-injection}
+\end{figure}
+
+\paragraph{Noise rate.} Every reported experiment uses a 10\% corruption rate. That gives 6{,}000
+mislabelled samples on MNIST and 5{,}000 on CIFAR-10 and CIFAR-100. Of the 83 aggregated runs, 81 ran
+at 10\% and the other two are the clean Phase~0 controls. The pipeline design also named 20\% and
+30\%, and a sweep template for both exists in the notebook generators, but neither rate reached a
+runnable experiment. No claim in this thesis rests on them.
+% results/phase9_evaluate/all_results.json (noise_rate counter); configs/base.yaml
+
+\section{Models and Architectures (CNN, ResNet; BatchNorm / LayerNorm / GroupNorm)}\label{sec:setup-models}
+
+Two convolutional networks are used, both small on purpose. MNIST uses a two-convolution network with
+a $512 \to 10$ classifier head. Both CIFAR datasets use a three-convolution network,
+\texttt{CifarCNN3}, with a $2048 \to C$ head. Neither has normalisation layers.
+Figure~\ref{fig:architecture} gives both stacks.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\textwidth]{Figures/fig11_architecture.pdf}
+\caption{The two architectures. Only the final fully-connected weight matrix is differentiated for
+scoring, which fixes the size of $g_i$ at 5{,}120 for MNIST, 20{,}480 for CIFAR-10 and 204{,}800 for
+CIFAR-100.}
+\label{fig:architecture}
+\end{figure}
+
+\paragraph{Why no normalisation.} Batch normalisation~\cite{ioffe2015batchnorm} is not just omitted
+here, it is unusable. It estimates its statistics over the batch, and with one sample the normalised
+activation is identically zero, so the layer destroys the signal it exists to stabilise. Batch size 1
+is the literal shape of every tensor reaching the model, not an approximation of it
+(Section~\ref{sec:impl-gradient-computation}), so this is a constraint of the setting rather than a
+tuning decision. The model class does implement the two batch-independent
+alternatives, LayerNorm~\cite{ba2016layernorm} as \texttt{GroupNorm(1, C)} and
+GroupNorm~\cite{wu2018groupnorm} with eight groups (\texttt{\_norm} helper, flags \texttt{'ln'} and
+\texttt{'gn'}). These are the obvious way to recover normalisation under the constraint, and neither
+is selected by any configuration file behind a reported CNN result, all of which hardcode
+\texttt{norm: none}. GroupNorm is used by the residual architecture discussed next, for the same
+batch-size reason. The normalisation axis is therefore fixed rather than swept across the comparisons
+in Chapter~\ref{ch:results}, and Chapter~\ref{ch:conclusion} carries it as future work.
+% src/models/cnn.py; configs/{base,cifar,cifar100}.yaml
+
+\paragraph{Why the reported results stop at the CNN.} The pipeline design names a residual
+architecture~\cite{he2016resnet} as the step beyond a plain convolutional stack, and
+\texttt{src/models/resnet.py} implements one: an 18-layer CIFAR variant, 11.17M parameters, with
+GroupNorm in place of BatchNorm for the same batch-size reason as above.
+\texttt{experiments/resnet\_cifar.py} runs it on CIFAR-10 under the stream, noise protocol and
+threshold used here. Those runs stand at one seed, below the three-seed bar this thesis applies before
+reporting a result (Section~\ref{sec:impl-framework}), so the comparisons in
+Chapter~\ref{ch:results} are the CNN ones and the residual numbers are held back.
+
+Depth is the reason breadth was not pushed further. A six-layer VGG-style network on CIFAR-10 drove
+both scoring rules to chance accuracy, diagnosed as an interaction between warm-up length and the
+vanishing gradient norms at depth rather than a failure of the scoring rule, and it was not resolved.
+% src/models/resnet.py (11.17M params, GroupNorm); experiments/resnet_cifar.py;
+% results/phase5_reference/legacy_notebook_json/cifar_vgg_verify.json
+
+\paragraph{Training configuration.} All runs use SGD with momentum 0.9 at a learning rate of 0.001,
+with cross-entropy loss, batch size 1, and a single pass. The learning rate is not incidental. An
+initial baseline at 0.01 diverged on both the clean and the noisy stream and collapsed to a
+constant-class predictor at 10.32\% and 11.35\% accuracy. The tell was that the noisy run appeared to
+beat the clean one. The configuration in Table~\ref{tab:training-config} was frozen after that
+diagnosis and reused unchanged in every later phase.
+
+\begin{table}[htbp]
+\centering
+\caption{Training configuration, fixed across every reported experiment.}
+\label{tab:training-config}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Setting & Value \\
+\midrule
+Optimiser            & SGD, momentum 0.9 \\
+Learning rate        & 0.001 \\
+Loss                 & Cross-entropy \\
+Batch size           & 1 (literal, not an approximation) \\
+Passes over data     & 1 (single pass, no revisits) \\
+Normalisation        & \texttt{none} \\
+Gradient scored      & Final \texttt{fc} weight only \\
+Evaluation interval  & Every 1{,}000 streamed samples \\
+Device               & \texttt{cuda} $\rightarrow$ \texttt{mps} $\rightarrow$ \texttt{cpu}; resolves to \texttt{mps} \\
+Default seed         & 42 \\
+\bottomrule
+\end{tabular}
+\end{table}
+% configs/base.yaml; results/phase0_baseline/PHASE0.md
+
+\paragraph{Warm-up.} Every run starts with a warm-up prefix that accepts all samples and scores by
+gradient norm, since a reference direction cannot be compared against before it exists. The main
+experimental track uses 200 samples. Earlier phases used longer prefixes, 1{,}000 in the prototype
+and 2{,}000 in the scoring comparison. Shortening it was justified by an ablation over the five
+global reference directions, holding the score at the rescaled form and comparing each reference's
+default prefix against 2{,}000 samples: recovery moved by at most two tenths of a point in recall,
+and accuracy by about half a point in no consistent direction
+(Section~\ref{sec:results-bottleneck}). The warm-up is not excluded from the reported selection rate,
+and Section~\ref{sec:setup-evaluation} notes where it contaminates the ranking metric.
+% results/phase5_reference/PHASE5.md (warm-up ablation table);
+% experiments/phase5_reference.py
+
+\section{Baselines}\label{sec:setup-baselines}
+
+The method is compared against four groups of reference points, and they are not all the same kind of
+thing. Separating them is what makes the benchmark table in Section~\ref{sec:results-benchmarks}
+defensible, since two of the published targets were never reproduced in this codebase.
+
+\begin{description}
+\item[Run in scope.] The full-data control accepts every sample and sets both the accuracy ceiling
+and the wall-clock floor. GraNd~\cite{paul2021grand} is reproduced directly as the
+\texttt{grad\_norm} scorer, $\mathrm{score} = \|g_i\|$, and is the main competing selection rule
+throughout. EL2N, the error-$L_2$-norm proxy from the same paper, and the two loss-based rules that
+accept or reject on the loss value are also implemented and run. These are the baselines that sit
+beside the proposed method in every comparison.
+
+\item[Run in scope, TracIn-derived.] TracIn's last-layer gradient convention is used everywhere in
+this thesis rather than treated as an option. Its probe-set idea is implemented as
+\texttt{ProbeSetRef}, which builds a reference from 256 held-out test images refreshed every 500
+accepts. That reference is an oracle, since it reads clean labelled data the streaming setting would
+not have. It is included so that a favourable upper bound exists to compare against.
+
+\item[Reproduced out of scope.] TracIn self-influence itself was reproduced in earlier work with a
+checkpoint-based estimator. It recovered 93\% of mislabelled MNIST samples in the lowest-influence
+20\% of the training set. That reproduction lives outside \texttt{step\_thesis/} and is cited rather
+than re-run (Section~\ref{sec:impl-tracin-reproduction}).
+
+\item[Published targets only, never run.] GRAD-MATCH~\cite{killamsetty2021gradmatch} has no
+implementation here, and its 2--3$\times$ speedup figure is used only as a number from the
+literature. Random selection is likewise not an executed policy: it appears only as the analytic
+chance line at 20\% on the noise-detection plots. Neither is a controlled comparison run under this
+thesis's own conditions.
+\end{description}
+% src/methods/{gradient_norm,el2n,loss_based}.py; src/reference/probe_set.py;
+% experiments/phase0_baseline.py; results/phase9_evaluate/PHASE9.md
+
+\section{Evaluation Protocol and Metrics}\label{sec:setup-evaluation}
+
+Four metrics are logged for every run, one per evaluation criterion in
+Section~\ref{sec:evaluation-criteria}. A shared runner writes all of them to a per-run
+\texttt{metrics.json}, so every number in Chapter~\ref{ch:results} is read from disk rather than
+recomputed.
+
+\paragraph{Data efficiency.} Final top-1 accuracy on the full test set, read against the fraction of
+the stream accepted. There is no single scalar for this axis. It is reported as accuracy at a given
+selection rate, against the full-data control.
+
+\paragraph{Selection rate.} Accepted samples divided by total samples streamed. The accept-all
+warm-up prefix counts in both numerator and denominator, so a run's reported rate is slightly above
+its post-warm-up rate.
+
+\paragraph{Training speedup.} Wall-clock seconds for the whole streaming loop, converted afterwards
+to a ratio against the matching full-data control. The timer starts before the loop, so it includes
+scoring overhead. That is intended. A rule that saves optimiser steps but spends longer deciding has
+not made training faster, and Chapter~\ref{ch:results} reports exactly that. No full-data control was
+run for CIFAR-10 on the convolutional model, so this ratio covers MNIST and CIFAR-100 only.
+
+\paragraph{Noise filtering, and a correction.} The logged quantity,
+\texttt{recovery\_at\_top\_k}, sorts the stream by score, takes the lowest-scoring $k = 20\%$, and
+returns the fraction of those that were mislabelled:
+
+\[
+  \texttt{recovery\_at\_top\_k} = \frac{|\{i \in \text{bottom-}k : \text{mislabelled}\}|}{k \cdot N}.
+\]
+% src/eval/noise_filtering.py
+
+That is \emph{precision} inside the inspected bucket. TracIn's published 93\% and 80\% figures are
+\emph{recall}, the fraction of all mislabelled samples caught within the inspection budget. Earlier
+phases of this work compared the two directly, which understates the method badly. At 10\% noise with
+$k = 20\%$ the conversion is exact. The bucket holds $0.2N$ samples and there are $0.1N$ mislabelled
+ones in total, so
+
+\[
+  \mathrm{recall} = \frac{\text{caught}}{0.1N}
+                  = \frac{\text{precision} \cdot 0.2N}{0.1N}
+                  = 2 \times \mathrm{precision},
+\]
+
+and precision cannot exceed $0.5$, because $0.1N$ mislabelled samples cannot fill more than half of a
+$0.2N$ bucket. A precision of 48.63\% is therefore not a weak score against a 93\% target. It is
+97.3\% recall, 2.7 percentage points short of a perfect ranking. Chapter~\ref{ch:results} reports
+recall throughout, with precision alongside where the distinction matters.
+
+Two caveats attach to this metric. The score array used for ranking spans the whole stream including
+the warm-up prefix, where the score is the gradient-norm fallback rather than the rule under test, so
+a small contaminated segment enters every ranking. And the function returns exactly $0.0$ when no
+mislabelled samples exist. That is why clean control runs report zero. It is a degenerate return
+value, not a measured failure.
+
+\paragraph{Seeds and significance.} The default seed is 42, which sets the Python, NumPy and Torch
+generators as well as the noise injector and the stream order. Where one seed could not settle a
+close comparison, both candidates were re-run at three seeds and compared with a paired $t$-test
+(\texttt{scipy.stats.ttest\_rel}). Three such gates were run. The reference-direction gate used seeds
+$\{42, 7, 123\}$ and tested noise recovery. The similarity and threshold gates used $\{42, 1, 2\}$,
+the first testing noise recovery and the second accuracy, on the grounds that a threshold changes
+which samples train rather than how they are ranked. Because the seed sets differ, per-seed values do
+not compare across phases; only the within-gate conclusions do. Three seeds is a weak-powered test,
+and Chapter~\ref{ch:results} says which conclusions cleared $p<0.05$ and which are directional only.
+% experiments/{multiseed_gate,phase6_similarity_gate,phase7_threshold_gate}.py
+
+\paragraph{Threshold mechanisms.} Section~\ref{sec:results-threshold} compares three acceptance
+rules. The budget rule keeps a rolling window of the last 2{,}000 scores and sets $\tau$ to its 50th
+percentile, which forces roughly half the stream to be accepted. The adaptive rule sets
+$\tau = \mu_K + \beta\sigma_K$ over the same window, with $\beta$ swept over $\{0, 0.5, 1.0\}$, and
+commits to no particular rate. The fixed rule calibrates $\tau$ once from the warm-up distribution
+and freezes it.
+% src/threshold/{budget,adaptive,fixed}.py
+
+\section{What Was and Was Not Run}\label{sec:setup-coverage}
+
+Several axes named in the pipeline design were fixed rather than swept, so it is worth stating the
+coverage of the programme in one place. MNIST on the two-convolution CNN carries every phase reported
+here: the full-data baseline, the prototype, the scoring comparison, and all three of the
+reference-direction, similarity and threshold comparisons. CIFAR-10 on \texttt{CifarCNN3} carries the
+last three of those, which are the ones that decide the central question, and it is where the
+regime split of Section~\ref{sec:results-reference} is measured. Statistical gates exist only where
+three seeds were run, which is three comparisons in total, all of them on that shared
+MNIST-and-CIFAR-10 footing.
+
+Beyond the grid, two axes were run but not to the reporting bar, and three were not run at all. The
+residual architecture and CIFAR-100 each stand at a single seed, on the reference-direction pipeline
+only, so both are discussed as breadth checks rather than entered into a comparison. Never
+exercised: any pretrained initialisation, the full-gradient and random-projection alternatives to
+last-layer scoring, and the determinantal and RHO-LOSS scoring rules, which exist as empty files.
+LayerNorm is implemented and never selected, and no run used the 20\% or 30\% noise rates.
+Chapter~\ref{ch:conclusion} carries these forward as the gaps a continuation would close first.

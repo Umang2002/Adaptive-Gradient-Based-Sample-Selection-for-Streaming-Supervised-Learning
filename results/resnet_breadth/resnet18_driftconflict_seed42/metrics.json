@@ -1,0 +1,148 @@
+{
+  "experiment": "resnet18_driftconflict",
+  "total_samples_streamed": 50000,
+  "samples_accepted": 21954,
+  "selection_rate": 0.43908,
+  "final_test_acc": 0.2512,
+  "test_acc_curve": [
+    [
+      2000,
+      0.1
+    ],
+    [
+      4000,
+      0.1453
+    ],
+    [
+      6000,
+      0.1
+    ],
+    [
+      8000,
+      0.1498
+    ],
+    [
+      10000,
+      0.1512
+    ],
+    [
+      12000,
+      0.1638
+    ],
+    [
+      14000,
+      0.1015
+    ],
+    [
+      16000,
+      0.1291
+    ],
+    [
+      18000,
+      0.1659
+    ],
+    [
+      20000,
+      0.1676
+    ],
+    [
+      22000,
+      0.1835
+    ],
+    [
+      24000,
+      0.1626
+    ],
+    [
+      26000,
+      0.1694
+    ],
+    [
+      28000,
+      0.219
+    ],
+    [
+      30000,
+      0.1463
+    ],
+    [
+      32000,
+      0.1588
+    ],
+    [
+      34000,
+      0.2146
+    ],
+    [
+      36000,
+      0.2282
+    ],
+    [
+      38000,
+      0.1666
+    ],
+    [
+      40000,
+      0.2355
+    ],
+    [
+      42000,
+      0.1154
+    ],
+    [
+      44000,
+      0.2397
+    ],
+    [
+      46000,
+      0.2379
+    ],
+    [
+      48000,
+      0.2005
+    ],
+    [
+      50000,
+      0.2512
+    ],
+    [
+      50000,
+      0.2512
+    ]
+  ],
+  "train_time_sec": 1251.08,
+  "noise_recovery_at_top_20pct": 0.1056,
+  "config": {
+    "dataset": "cifar10",
+    "data_dir": "data/",
+    "model": {
+      "arch": "cnn3",
+      "norm": "gn",
+      "num_classes": 10
+    },
+    "training": {
+      "batch_size": 1,
+      "lr": 0.001,
+      "momentum": 0.9,
+      "optimizer": "sgd",
+      "seed": 42
+    },
+    "noise": {
+      "rate": 0.1,
+      "strategy": "adversarial"
+    },
+    "eval": {
+      "log_every": 2000
+    },
+    "arch": "resnet18",
+    "score": "driftconflict",
+    "budget": 0.5,
+    "warmup": 200,
+    "noise_rate": 0.1,
+    "seed": 42,
+    "stream_limit": 0
+  },
+  "auroc": 0.549,
+  "ap": 0.1071,
+  "recall_at_top_20pct": 0.2112
+}

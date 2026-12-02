@@ -1,0 +1,68 @@
+% ============================================================
+% Thesis-ready tables, curated from results/ (see MANIFEST.md in this
+% folder for exact source paths per table). Requires \usepackage{booktabs}.
+% Strip this header comment before final compile if desired.
+% ============================================================
+
+% --- Table 1: benchmarks to beat, vs achieved ---------------------------
+% Source: results/phase9_evaluate/PHASE9.md + all_results.csv
+\begin{table}[htbp]
+\centering
+\caption{Benchmark comparison against the three published targets named in the thesis proposal.
+Noise detection is reported as recall, matching TracIn's convention; the logged
+\texttt{recovery\_at\_top\_k} is precision, and at 10\% noise with $k=20\%$ the two are related by
+$\mathrm{recall} = 2 \times \mathrm{precision}$. The MNIST noise-detection row gives the figure under
+the injector used throughout this work and, after the slash, under the trained-scorer injector of
+Section~\ref{sec:results-noise-protocol}. It is marked inconclusive rather than met because TracIn's
+93\% was measured under the second of those and not the first.}
+\label{tab:benchmarks}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lllll@{}}
+\toprule
+Benchmark & Dataset & Target & Achieved & Verdict \\
+\midrule
+\multirow{2}{*}{GraNd data reduction}
+  & MNIST    & 50\%              & 49.1\%             & Met \\
+  & CIFAR-10 & 50\%              & 48.6\%             & Met \\
+\midrule
+GRAD-MATCH speedup
+  & MNIST    & 2--3$\times$ faster & 0.49$\times$ (2.05$\times$ slower) & Failed \\
+\midrule
+\multirow{2}{*}{TracIn mislabelled recall}
+  & MNIST    & 93\%              & \makecell[l]{97.3\% / 71.8\%} & Inconclusive \\
+  & CIFAR-10 & 80\%              & 30.1\%             & Failed \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% Table 2 (winning pipeline per dataset) was removed: it duplicated tab:winners
+% in 07_results_analysis.tex exactly. Cite that one instead.
+
+% --- Table 3: phase-by-phase headline verdicts --------------------------
+% Source: phaseN memory / PHASE{4,5,6,7}.md, cross-checked against
+% raw JSON in this session — see MANIFEST.md for exact file per row.
+\begin{table}[htbp]
+\centering
+\caption{Headline verdict of each resolved pipeline phase. All detection figures are recall at the
+top-20\% inspection depth.}
+\label{tab:phase-verdicts}
+\begin{tabular}{@{}p{2.1cm}p{5.6cm}p{5.8cm}@{}}
+\toprule
+Phase & Question & Verdict \\
+\midrule
+4 -- Scoring metric &
+  Which single-sample score best identifies mislabelled data? &
+  Fundamental tension: \texttt{loss\_reject}/\texttt{el2n\_reject} detect noise (99.6\% recall) at an accuracy cost; \texttt{grad\_norm} maximises accuracy (96.7\%) via a curriculum effect with 0\% detection. No metric occupies both. Motivates Phase 5. \\
+5 -- Reference direction &
+  What should the sample gradient be compared against? &
+  Regime-dependent: \texttt{drift\_conflict} wins MNIST (97.0\% vs 83.5\% recall, $p=0.0094$); \texttt{corrected\_magnitude} wins CIFAR-10 (28.9\% vs 22.3\%, $p=0.0111$). Both significant, 3-seed paired $t$-test. \\
+6 -- Similarity metric &
+  Does swapping cosine for another operator unify the Phase 5 split? &
+  No. \texttt{neg\_euclidean} trends ahead of cosine on CIFAR-10 (25.8\% vs 22.5\% recall, seeds $\{42,1,2\}$) but not significantly ($p=0.57$ MNIST, $p=0.21$ CIFAR-10). Cosine stays the default; similarity choice is second-order. \\
+7 -- Threshold strategy &
+  Can accept/reject work without a preset budget? &
+  \texttt{fixed} collapses (freezes on a drifting score scale, $<$0.5\% post-warmup acceptance). \texttt{adaptive} ($\beta=0.5$) statistically ties \texttt{budget} on accuracy ($p=0.73$ MNIST, $p=0.46$ CIFAR-10) but its own selection rate is seed-unstable on MNIST (10.3--36.6\%). \\
+\bottomrule
+\end{tabular}
+\end{table}

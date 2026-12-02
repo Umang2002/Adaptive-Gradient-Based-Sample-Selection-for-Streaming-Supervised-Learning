@@ -1,0 +1,155 @@
+% ============================================================
+% Chapter 8 — Conclusion
+% Numeric claims carry a trailing comment naming the source file.
+% ============================================================
+
+\chapter{Conclusion}\label{ch:conclusion}
+
+This thesis asked how the training value of a single labelled sample can be judged well enough to
+accept or reject it immediately, under a streaming constraint that forbids replay, look-ahead and
+dataset statistics. The work split that into three sub-questions, built a pipeline that answers each
+one experimentally, and ran 83 configurations across MNIST and CIFAR-10, with further checks on
+CIFAR-100 and on the label-noise protocol itself. This chapter states the answers, the contributions,
+and what the work does not establish.
+
+\section{Answers to the Research Questions}\label{sec:conclusion-answers}
+
+\paragraph{Sub-question 1: which metric best captures single-sample value?} None of them, and the
+reason is useful. The candidate metrics split into two families that do not overlap. Scoring by
+gradient norm, the GraNd rule, gives the highest accuracy in the comparison and detects none of the
+corrupted data. Adversarially mislabelled samples have large gradients, so a rule that prefers large
+gradients prefers the samples it should discard. Scoring by loss or by EL2N inverts this and catches
+almost all the corruption, 99.58\% of it, at a cost of 2.81 accuracy points. Sample value is not one
+quantity, and a system has to choose which objective it is optimising.
+
+\paragraph{Sub-question 2: what is the right reference direction?} The main contribution sits here,
+and the answer came in two stages. First, no reference averaged over all classes does both jobs at
+once. Of the five tested, the one that detects most of the corruption gives up nearly twenty points
+of accuracy, and the one that holds accuracy best detects almost none. An oracle reference built from
+clean held-out data falls between them and resolves neither, which places the limit in the geometry
+of the comparison rather than in the estimate. A last-layer gradient concentrates in the row
+belonging to its own class, so an average across classes is near-orthogonal to everything and the
+similarity term is confined to a narrow band. Splitting the reference per class and correcting for
+how each class drifts against the global trend removes the trade-off. On MNIST the resulting
+\texttt{drift\_conflict} rule reaches 93.29\% accuracy with 97.3\% recall of the corrupted samples,
+on roughly half the stream, which no global reference came close to matching on both axes.
+
+Second, that fix does not transfer as a single formula. On CIFAR-10 a magnitude-based corrected score
+wins instead, and both directions of the split are confirmed at $p = 0.0094$ and $p = 0.0111$. The
+CIFAR-100 transplant points at why. Detection quality falls with model competence and, past a point,
+reverses: an AUROC of 0.400 means the rule prefers the corruption it is meant to reject. That reading
+turns the split from a dataset preference into a precondition, namely a model competent enough that
+gradient direction encodes class consensus, below which the rule fails unsafely rather than
+gracefully. The CIFAR-100 evidence is one seed and carries an unseparated confound, so the
+precondition is the reading the results point to rather than one they establish.
+
+\paragraph{Sub-question 3: can accept and reject work without a fixed budget?} Partly, but not in a
+way that removes the need for one. A frozen threshold fails structurally, dropping acceptance below
+half a percent once the gradient scale shrinks with training. That is a clean demonstration that a
+static threshold is the wrong object for a non-stationary score. An adaptive threshold at
+$\mu_K + 0.5\sigma_K$ matches the budget rule's accuracy on both datasets with no preset rate, at
+$p = 0.73$ and $p = 0.46$. Its own selection rate, though, swings by a factor of three and a half
+across seeds on MNIST while accuracy stays flat. The quantity a practitioner most needs to plan for
+is the one that becomes unpredictable. The budget rule remains the safer default.
+
+\section{Contributions}\label{sec:conclusion-contributions}
+
+\begin{description}
+\item[A per-class drift-corrected scoring rule.] Moving SCAFFOLD's client-drift correction from
+federated clients to classes gives a single-sample score that separates mislabelled data from clean
+data at 97.3\% recall on MNIST, in a single online pass with no checkpoints and no look-ahead. The
+same rule reaches 71.8\% when the corrupted labels are chosen by a trained scorer rather than an
+untrained one, which is the harder problem TracIn's 93\% was measured on. The method holds up under
+both; the head-to-head comparison with TracIn does not.
+
+\item[The correction must live in the score.] Of six SCAFFOLD variants, the three that correct inside
+the accept/reject decision order clean and corrupted samples correctly. The three that correct only
+the training update invert the ordering and accept corrupted samples at 75 to 88\%, against 43 to
+48\% for clean ones. Applying the correction in the wrong place is worse than not applying it.
+
+\item[A confirmed regime split, and a candidate explanation for it.] No single reference-direction
+formula wins across datasets, and both directions of the split are significant at three seeds. The
+CIFAR-100 result offers a competence precondition as the mechanism behind the split, in place of a
+dataset-by-dataset rule, and identifies the experiment that would confirm it.
+
+\item[Three corrective negative results.] The pipeline delivers data efficiency, not wall-clock
+speedup. It runs 2.05 times slower than full-data training on MNIST, consistently across all 56
+filtered runs, because scoring needs a gradient on every streamed sample including the rejected ones.
+The noise-detection metric used throughout this work computes precision while the benchmark it was
+compared against reports recall, and reconciling them moves the MNIST result from an apparent
+44-point shortfall to beating the benchmark. That comparison then fails on a second count, since the
+labels being detected were corrupted by an untrained network rather than a converged one. All three
+change what the work should be read as claiming.
+\end{description}
+
+\section{Limitations}\label{sec:conclusion-limitations}
+
+The results above are bounded in ways worth reading alongside them.
+
+The statistical evidence is thin. Only three comparisons were gated at three seeds, and only one of
+them, the reference-direction gate, came out significant. Every other number in
+Chapter~\ref{ch:results} rests on a single seed. Three seeds is a weak-powered test, and the seed
+sets differ between phases, so per-seed values do not compare across gates.
+
+The architectural coverage is narrow. Every reported result comes from two small convolutional
+networks without normalisation layers. A residual architecture is implemented and has been run on
+CIFAR-10 at one seed, which is below the three-seed bar used throughout, so it is not part of any
+comparison here; completing that sweep is the cheapest way to test whether the reference-direction
+verdict is a property of the dataset or of the gradient geometry a given architecture produces. The
+LayerNorm variant was never selected by a reported run, and no pretrained initialisation was used. An
+attempt at greater depth on CIFAR-10 collapsed to chance for both scoring rules, diagnosed as an
+interaction between warm-up length and vanishing gradient norms rather than a scoring failure, and it
+was not resolved.
+
+Two baselines in the comparison were not reproduced under this thesis's own conditions. GRAD-MATCH
+has no implementation here and enters only as a published target number, and random selection appears
+only as an analytic chance line rather than an executed policy. The CIFAR-10 threshold comparison also
+ran on the reference direction that the gate had already shown is not CIFAR-10's winner, so it is
+validated on a pipeline this thesis does not put forward for that dataset.
+
+The label noise is easier than intended. Because the injector queries the model before training
+begins, 91.5\% of the corrupted MNIST labels land on two classes and three classes receive none, so
+the corruption carries a class structure that a per-class score is well placed to exploit. The
+robustness check in Section~\ref{sec:results-noise-protocol} shows the method still works without
+that structure, at 71.8\% recall rather than 97.3\%, but that check is itself one seed on one dataset
+with a scorer trained for a single epoch. Every other number in this thesis was measured under the
+easier protocol.
+
+Finally, the CIFAR-100 finding, which carries the sharpest claim in the work, rests on one seed and
+on an unseparated confound, since moving to CIFAR-100 changes model competence and class count
+together.
+
+\section{Future Work}\label{sec:conclusion-future}
+
+The most valuable next experiments are also the cheapest. The first is to re-run the
+reference-direction gate under the trained-scorer injector at three seeds on both datasets, which
+would replace the single-seed robustness check with a number carrying the same weight as everything
+else here and would show whether the regime split of Section~\ref{sec:results-reference} is a
+property of the method or of the noise it was measured on. Two more are gaps in the existing grid: a
+full-data control for CIFAR-10, without which the speedup ratio cannot be computed for that dataset,
+and a re-run of the CIFAR-10 threshold sweep on \texttt{corrected\_magnitude}, so that the third
+sub-question is answered on the pipeline actually proposed. A three-seed gate on CIFAR-100 would
+bring that result up to the standard used everywhere else.
+
+Beyond those, the competence precondition is the finding most worth testing directly. Crippling a
+CIFAR-10 model to roughly ten percent accuracy while holding the class count at ten would separate
+competence from class count and show which one drives the collapse. If competence is the cause, the
+natural follow-up is a guard that checks the precondition online, for instance by watching whether
+the per-class control variates have separated, and suspends drift-corrected scoring while they have
+not. What the guard should fall back to is itself a question. On CIFAR-100 the gradient norm is the
+one rule that degrades to chance rather than inverting, at an AUROC of 0.513, which makes it a safe
+holding position on that dataset. It is not a safe one in general: on MNIST the same rule reaches an
+AUROC of 0.026, so it would be actively selecting the corrupted samples exactly where the proposed
+rule works. A guard built this way protects accuracy during the incompetent phase and gives up on
+detection for its duration, and it should be described in those terms rather than as a fallback that
+preserves both.
+
+The wall-clock result suggests a second direction. The cost is dominated by computing gradients for
+samples that are then discarded, so a cheaper score computed before the backward pass, such as one
+built on the penultimate-layer embedding, would attack the one axis where the method currently loses
+outright. That representation is listed in the pipeline design and was never implemented.
+
+The remaining breadth axes are still open: a three-seed gate on the residual architecture that is
+already implemented, LayerNorm alongside the GroupNorm that architecture already uses, a pretrained
+initialisation track, and the 20\% and 30\% noise rates that the protocol supports but no run has
+used.

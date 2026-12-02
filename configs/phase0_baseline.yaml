@@ -1,0 +1,9 @@
+defaults:
+  - base
+
+experiment: phase0_baseline
+description: "Train on all data, no filtering. Accuracy ceiling."
+
+streaming:
+  method: none        # accept everything, score = 1.0
+  threshold: null

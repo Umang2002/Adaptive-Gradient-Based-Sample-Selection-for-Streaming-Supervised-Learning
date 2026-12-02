@@ -1,0 +1,658 @@
+% ============================================================
+% Chapter 7 — Results and Analysis
+% Every numeric claim carries a trailing % comment naming the file it was read from.
+% These are source comments and do not render, so they can stay in the final compile.
+% Requires: \usepackage{booktabs}, \usepackage{graphicx}, \usepackage{makecell}
+% ============================================================
+
+\chapter{Results and Analysis}\label{ch:results}
+
+This chapter reports the experiments in the order the questions actually narrowed, not in
+chronological order. Section~\ref{sec:results-baseline} fixes the accuracy band that every filtered
+run is judged inside. Section~\ref{sec:results-scoring} shows that no scoring metric is good at both
+preserving accuracy and detecting mislabelled data, and Section~\ref{sec:results-bottleneck}
+identifies why. Sections \ref{sec:results-reference} to \ref{sec:results-threshold} take the three
+sub-questions in turn. Section~\ref{sec:results-cifar100} reports a breadth check that sharpens the
+central finding, Section~\ref{sec:results-noise-protocol} asks how much of that finding depends on
+the label noise it was measured against, and Section~\ref{sec:results-benchmarks} closes with the
+published targets.
+
+Two conventions apply throughout. Noise detection is reported as recall, following
+Section~\ref{sec:setup-evaluation}, with the logged precision given alongside where it matters. A
+result is called significant only where a three-seed paired $t$-test cleared $p<0.05$. Everything
+else is reported as directional, however large the gap looks at one seed.
+
+\section{Baseline and Accuracy Ceiling}\label{sec:results-baseline}
+
+Training on the full MNIST stream with no filtering reaches 98.20\% test accuracy on clean data and
+96.39\% under 10\% adversarial label noise, in 104.27 and 105.18 seconds. Ten percent adversarial
+corruption therefore costs 1.81 percentage points. These two numbers bound everything that follows. A
+rule that discards half the stream is doing well if it stays near 96.39\%, and any accuracy above
+that shows that removing corrupted samples helps rather than merely costs less.
+% results/phase0_baseline/{clean,noisy_10pct}/metrics.json
+
+The unfiltered run also fixes the detection floor. Ranking by an uninformative score recovers
+mislabelled samples at their base rate, and the unfiltered control reports 9.87\% precision in the
+lowest-scoring 20\%, against a 10\% chance level. Any scoring rule worth reporting has to beat that.
+% results/phase0_baseline/noisy_10pct/metrics.json
+
+One thing this baseline is not: no equivalent full-data control was run for CIFAR-10 on the
+convolutional model this chapter compares. The consequence appears in
+Section~\ref{sec:results-benchmarks}, where the speedup ratio can be computed for MNIST and
+CIFAR-100 but not for CIFAR-10.
+% results/phase9_evaluate/PHASE9.md
+
+\section{Scoring Metrics and the Accuracy-Detection Tension}\label{sec:results-scoring}
+
+The first sub-question asks which single-sample quantity best identifies a sample worth training on.
+Eight scoring rules were compared on MNIST at a 50\% budget, six of them distinct formulations and
+two of them re-runs, one of the combined score and one of the alignment score, under the raw formula
+of Section~\ref{sec:results-bottleneck}. Table~\ref{tab:scoring} lists the six; the frontier in
+Figure~\ref{fig:scoring-tradeoff} plots all eight. They split into two families that do not overlap.
+
+\begin{table}[htbp]
+\centering
+\caption{Scoring metrics on MNIST (seed 42, 10\% noise, 50\% budget). No rule occupies both columns.
+The accuracy leaders detect nothing, and the detection leaders cost accuracy.}
+\label{tab:scoring}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Scoring rule & Accuracy & Selection rate & Recall @ top 20\% & (precision) \\
+\midrule
+\texttt{grad\_norm} (GraNd) & 96.69\% & 50.96\% & 0.00\%  & 0.00\% \\
+\texttt{loss\_accept}       & 96.47\% & 51.39\% & 0.00\%  & 0.00\% \\
+\texttt{combined}           & 95.82\% & 50.24\% & 0.18\%  & 0.09\% \\
+\texttt{loss\_reject}       & 93.88\% & 52.61\% & 99.58\% & 49.79\% \\
+\texttt{el2n\_reject}       & 93.84\% & 52.61\% & 99.56\% & 49.78\% \\
+\texttt{alignment}          & 46.68\% & 47.43\% & 60.00\% & 30.00\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+% results/phase4_scoring/*/metrics.json
+
+The first row carries the most information. Scoring by gradient norm alone, which is the GraNd rule,
+gives the highest accuracy in the table and detects nothing at all: 0.00\% of the mislabelled samples
+land in the lowest-scoring fifth of the stream. This is not an implementation bug. It reproduces
+GraNd's known failure mode. Adversarially mislabelled samples have large gradients, because the model
+disagrees with their labels strongly, so a rule that prefers large gradients prefers exactly the
+samples it should discard. Its accuracy comes from a curriculum effect, training on informative hard
+examples, and not from filtering corruption.
+
+The loss-based and EL2N rules invert this. Rejecting high-loss samples catches nearly all the
+corruption, 99.58\% recall against a ceiling of 100\%, at a cost of 2.81 accuracy points against
+\texttt{grad\_norm}. The combined score, which is this thesis's own formulation, sits with the
+accuracy family and detects almost nothing at this stage.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.72\textwidth]{Figures/fig4_scoring_metric_tradeoff.pdf}
+\caption{The accuracy-detection frontier across all eight Phase~4 scoring rules. The two objectives
+are in tension, and no rule reaches the upper-right corner.}
+\label{fig:scoring-tradeoff}
+\end{figure}
+
+The answer to the first sub-question is negative in a useful way. There is no best single-sample
+metric. There is a choice between preserving accuracy and detecting corruption, and the combined
+score as formulated here occupied neither position well.
+
+\section{Why the Reference Direction Is the Bottleneck}\label{sec:results-bottleneck}
+
+The combined score's failure was first blamed on the score itself, and two causes were tested. The
+first was the rescaling $\|g_i\| \cdot (1+\cos)/2$, which maps the similarity term onto $[0,1]$ and
+so floors every negative alignment to a small positive number. Re-running with the raw form
+$\|g_i\| \cdot \cos$ changed the outcome sharply. Recall rose from 0.18\% to 92.04\% while accuracy
+fell from 95.82\% to 76.35\%. The rescaling had been hiding the signal.
+% results/phase4_scoring/combined_warmup2000/metrics.json
+
+The rescaling was not the only thing under test. Five reference directions were compared, each of
+them a single vector shared across all ten classes, and one of them a probe-set reference built from
+clean held-out test data that the streaming setting would not have. Under the rescaled score all five
+recovered essentially nothing, as Table~\ref{tab:original-refs} shows.
+
+\begin{table}[htbp]
+\centering
+\caption{Reference directions under the rescaled score (MNIST, seed 42). Every one of them, the
+clean-data oracle included, sits at the detection floor.}
+\label{tab:original-refs}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Reference direction & Accuracy & Selection rate & Recall @ top 20\% \\
+\midrule
+\texttt{avg\_grads}   & 95.82\% & 50.24\% & 0.18\% \\
+\texttt{recent\_k50}  & 96.00\% & 48.54\% & 0.00\% \\
+\texttt{adam\_moment} & 95.82\% & 49.07\% & 0.00\% \\
+\texttt{delta\_w}     & 96.53\% & 48.45\% & 0.00\% \\
+\texttt{probe\_set} (oracle) & 95.78\% & 48.94\% & 0.00\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+% results/phase5_reference/original_refs/*/metrics.json
+
+Those numbers cannot be read on their own, because the score they were measured under is the one the
+paragraph above showed to be broken. The five were therefore re-run with the raw signed product, and
+that is the comparison the rest of this chapter rests on. Detection does appear under the raw score,
+but never in the same run as competitive accuracy.
+Table~\ref{tab:raw-refs} gives the three references that produced a usable result.
+The recent-window and momentum references are absent because both collapsed the model outright, to
+18.63\% and 11.35\% accuracy, and a run at that level says nothing about the ranking it produced.
+
+\begin{table}[htbp]
+\centering
+\caption{The same references under the raw score $\|g_i\| \cdot \cos$ (MNIST, seed 42). Detection and
+accuracy trade against each other, and no global reference holds both. The per-class rule of
+Section~\ref{sec:results-reference} is given for comparison.}
+\label{tab:raw-refs}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Reference direction & Accuracy & Selection rate & Recall @ top 20\% \\
+\midrule
+\texttt{avg\_grads}          & 76.35\% & 49.23\% & 92.04\% \\
+\texttt{probe\_set} (oracle) & 90.61\% & 50.4\%  & 35.4\%  \\
+\texttt{delta\_w}            & 84.49\% & 51.3\%  &  1.8\%  \\
+\midrule
+\texttt{drift\_conflict} (per-class) & 93.29\% & 49.14\% & 97.25\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+% results/phase5_reference/PHASE5.md (raw-formula re-run);
+% results/phase5_reference/scaffold_mnist/scaffold_driftconflict_warmup200/metrics.json
+
+The oracle row is the informative one. Clean held-out supervision buys a better balance than the
+running mean does, at 90.61\% accuracy against 76.35\%, and it still leaves 64.6\% of the corruption
+in the top four fifths of the ranking. A reference estimated from clean labelled data the stream
+never sees does not resolve the trade-off, so the trade-off is not a matter of estimation quality. It
+belongs to the shape of the comparison.
+
+That shape is geometric. The scored gradient belongs to the final layer's weight matrix, which for
+MNIST is a $10 \times 512$ object flattened to 5{,}120 dimensions, and a sample of class $k$ writes
+almost all its gradient mass into row $k$. A reference averaged over all ten classes is therefore
+near-orthogonal to every sample's gradient in roughly the same way, whether that sample is clean or
+corrupted, so the cosine term varies over a narrow band around $1/\sqrt{K}$ rather than across the
+full $[-1, 1]$ range the score was designed to use. Two consequences follow, one for each formula.
+Under the rescaled score the band is flattened further and the ordering falls back onto $\|g_i\|$,
+which is why the combined score's numbers in Table~\ref{tab:scoring} track \texttt{grad\_norm} so
+closely. Under the raw score the surviving variation is multiplied by the gradient norm and does
+carry signal, but it is a small signal riding on a large one, and pushing it hard enough to rank the
+corrupted samples costs the clean ones that also sit slightly below the band. That is the trade-off
+Table~\ref{tab:raw-refs} records.
+
+Contamination of the reference during warm-up was ruled out separately. Holding the score fixed at
+the rescaled form and varying warm-up length between the per-reference default and 2{,}000 samples
+moved recovery by at most two tenths of a point in recall across all five references, while accuracy
+moved by about half a point in no consistent direction. The limit is structural, and it points at
+the next question.
+% results/phase5_reference/PHASE5.md (warm-up ablation table).
+% Note: the four combined_warmup{0,500,1000,2000} directories under results/phase4_scoring/ are no
+% longer a single sweep, because combined_warmup2000 was overwritten by the raw-formula re-run cited
+% above. They should not be read against each other.
+
+\section{Reference Direction: The Central Result}\label{sec:results-reference}
+
+If averaging across classes destroys the content of the comparison, the fix is to compare within a
+class and against how that class is moving. This is the structure SCAFFOLD~\cite{karimireddy2020scaffold}
+uses for client drift in federated optimisation, moved here from clients to classes. Two scoring
+rules follow. The first, \texttt{drift\_conflict}, keeps the raw magnitude and corrects only the
+direction,
+
+\[
+  \mathrm{score} = \|g_i\| \cdot \cos\!\left(g_i - c_k,\; c_{\text{global}} - c_k\right),
+\]
+
+which asks whether a sample's deviation from its own class mean agrees with how that class deviates
+from the global trend. The second, \texttt{corrected\_magnitude}, drops the similarity term and
+scores by corrected distance, $\mathrm{score} = -\|g_i - c_k + c_{\text{global}}\|$.
+
+\subsection{The mechanism: correction must live in the score}
+
+Six SCAFFOLD variants were run on MNIST. Three apply the drift correction inside the accept/reject
+score and three apply it only to the training update. Table~\ref{tab:scaffold-variants} shows the
+split is decisive.
+
+\begin{table}[htbp]
+\centering
+\caption{SCAFFOLD variants on MNIST (seed 42, 60{,}000 steps, 50\% budget; warm-up 200 for every
+variant except \texttt{ema}, which ran at 500). The three
+variants that correct only the training gradient invert the score ordering and prefer corrupted
+samples.}
+\label{tab:scaffold-variants}
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}lrrrrl@{}}
+\toprule
+Variant & Accuracy & \makecell[r]{Recall\\@ 20\%} & \makecell[r]{Clean\\accept} &
+\makecell[r]{Noisy\\accept} & Ordering \\
+\midrule
+\texttt{drift\_conflict}      & 93.29\% & 97.25\% & 54.2\% & 1.6\%  & correct \\
+\texttt{option\_II}           & 88.84\% & 87.66\% & 56.0\% & 1.5\%  & correct \\
+\texttt{corrected\_magnitude} & 78.58\% & 81.40\% & 61.2\% & 1.4\%  & correct \\
+\midrule
+\texttt{rowk\_corrected}      & 89.47\% & 1.58\%  & 43.1\% & 88.0\% & \emph{inverted} \\
+\texttt{round}                & 89.94\% & 4.34\%  & 43.2\% & 82.5\% & \emph{inverted} \\
+\texttt{ema}                  & 11.37\% & 5.78\%  & 48.0\% & 75.3\% & \emph{inverted} \\
+\bottomrule
+\end{tabular}
+\end{table}
+% results/phase5_reference/scaffold_mnist/*/metrics.json;
+% results/phase5_reference/legacy_notebook_json/scaffold_score_analysis.json
+
+The last two columns carry the finding. The three lower variants accept corrupted samples at 75 to
+88\% while accepting clean ones at 43 to 48\%. Their scores are not merely uninformative, they are
+reversed. Applying SCAFFOLD's drift correction to the optimiser step while scoring on an uncorrected
+quantity is worse than not correcting at all. The correction has to live in the accept/reject
+decision. Figure~\ref{fig:scaffold-mechanism} shows score separation and accept rates for all six.
+
+The \texttt{ema} row adds a second observation. It both inverts and fails to converge, oscillating
+between roughly 95\% and chance accuracy throughout training. It is the only variant without a
+per-class split, which suggests that losing class structure damages training stability and not just
+detection.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{Figures/fig6_scaffold_score_mechanism.pdf}
+\caption{Score separation between clean and corrupted samples, in pooled standard-deviation units,
+with per-group acceptance rates. Score-side correction separates the two populations correctly.
+Training-side-only correction reverses them.}
+\label{fig:scaffold-mechanism}
+\end{figure}
+
+Figure~\ref{fig:score-decomposition} splits the score into its magnitude and direction terms on an
+unbiased mid-stream draw of 200 samples. Both terms carry signal: a corrupted sample tends to have
+both a large gradient and a negative drift alignment, at an AUROC of 0.945 and 0.879 respectively.
+What separates the two rules is therefore not that one has signal and the other does not, but the
+sign. A large gradient marks a corrupted sample, so a rule that \emph{prefers} large gradients
+trains on it and ranks it at the top, which is why \texttt{grad\_norm} recovers nothing in the
+bottom-scoring fifth while the drift-corrected score recovers 97.3\% of it from the same stream.
+% notebooks/phase5_reference/drift_conflict/mnist_baseline_score_detail.csv (random200 group)
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\textwidth]{Figures/fig7_score_decomposition_scatter.pdf}
+\caption{(a) Magnitude against drift alignment for an unbiased mid-stream draw of 200 MNIST
+samples, 16 of them corrupted. Both axes separate the two populations. (b) The consequence on the
+same stream: magnitude alone ranks corrupted samples at the top of the ordering, so inspecting the
+bottom fifth finds none of them.}
+\label{fig:score-decomposition}
+\end{figure}
+
+\subsection{No universal winner: the regime split}
+
+On MNIST, \texttt{drift\_conflict} is the best result anywhere in this thesis on both axes at once.
+It reaches 93.29\% accuracy with 97.25\% recall while accepting 49.14\% of the stream. On CIFAR-10
+the ordering reverses, and \texttt{corrected\_magnitude}, which has no similarity term, detects
+better. Because this comparison decides which method the thesis puts forward, it was run at three
+seeds and tested, in Table~\ref{tab:reference-gate}.
+
+\begin{table}[htbp]
+\centering
+\caption{Reference-direction gate, three seeds $\{42, 7, 123\}$, paired $t$-test on noise recovery.
+Both datasets are significant and they disagree.}
+\label{tab:reference-gate}
+\small
+\begin{tabular}{@{}llrrr@{}}
+\toprule
+Dataset & Winner & \texttt{drift\_conflict} & \texttt{corrected\_magnitude} & $p$ \\
+\midrule
+MNIST    & \texttt{drift\_conflict}      & 97.0\% recall & 83.5\% recall & 0.0094 \\
+CIFAR-10 & \texttt{corrected\_magnitude} & 22.3\% recall & 28.9\% recall & 0.0111 \\
+\bottomrule
+\end{tabular}
+\end{table}
+% results/phase5_reference/multiseed_gate/multiseed_gate_results.json
+
+Both tests clear $p<0.05$ on three seeds, which is possible because the per-seed ranges do not
+overlap on either dataset. The effect is large and consistent rather than marginal.
+
+This is the central finding, and it is a negative one stated positively. There is no single best
+reference-direction formula. A direction-sensitive score wins where gradients cluster well by class,
+and a magnitude-based corrected score wins where they do not. Attempts to close the gap from the
+MNIST side failed. A coordinate-whitened variant and a two-timescale variant both performed at or
+above parity on MNIST, and both came out worse on CIFAR-10 on both axes, at 43.98\% and 39.31\%
+accuracy against the 46.32\% that plain \texttt{drift\_conflict} reaches on that dataset. The extra
+machinery needs more data than 50{,}000 streaming steps give it.
+
+Figure~\ref{fig:regime-split} plots the confirmed split. Figure~\ref{fig:learning-curves} places it
+against the accuracy curves and shows where it does and does not appear: on CIFAR-10 the two rules
+are level in accuracy for the whole stream, and they separate only on detection.
+% results/phase5_reference/scaffold_cifar/*/metrics.json
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.88\textwidth]{Figures/fig1_reference_direction_regime_split.pdf}
+\caption{The regime split. The reference-direction choice reverses between datasets, and both
+directions are statistically confirmed.}
+\label{fig:regime-split}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{Figures/fig8_learning_curves.pdf}
+\caption{(a) Filtering does not slow MNIST convergence. (b) On CIFAR-10 the two reference
+directions are indistinguishable in accuracy across the whole stream, faint lines raw and bold
+lines a five-point moving average. (c) The regime split lives on the detection axis instead, where
+the ordering is significant at three seeds.}
+\label{fig:learning-curves}
+\end{figure}
+
+\section{Similarity Metric: A Null Result}\label{sec:results-similarity}
+
+Since the two winning rules differ in whether they use a similarity term at all, the next question is
+whether a different similarity operator would unify them. Cosine was replaced by dot product,
+negative Euclidean distance and Mahalanobis distance, each with and without the leading $\|g_i\|$
+factor, giving six configurations per dataset.
+
+Nothing displaced cosine. Negative Euclidean distance is the only operator that beats it anywhere,
+and only on CIFAR-10, but a three-seed test could not confirm the difference: $p = 0.5684$ on MNIST
+and $p = 0.2050$ on CIFAR-10. No operator reaches \texttt{corrected\_magnitude}'s CIFAR-10 detection
+either. The best of them at one seed is negative Euclidean distance at 27.5\% recall, against 30.1\%
+for the reference direction that carries no similarity term at all.
+% results/phase6_similarity/multiseed_gate_results.json
+
+One sub-result falsified the hypothesis that motivated the sweep. The expectation was that
+magnitude-bearing operators would not need the $\|g_i\|$ prefix, since their own magnitude is
+intrinsic, and that removing it would improve them. This held only for negative Euclidean distance.
+Removing the prefix collapsed dot product from 91.63\% to 58.11\% accuracy, and broke Mahalanobis
+distance's selection rate outright, from 50.78\% to 18.50\%. The prefix was rescuing those operators
+back toward cosine-like behaviour rather than double-counting magnitude.
+% results/phase6_similarity/mnist/*/metrics.json
+
+Figure~\ref{fig:similarity} plots the gate. This section therefore contributes an ordering rather
+than a formula. The similarity operator is
+second-order to the reference direction. The reference-direction gate produced two significant
+results; the similarity gate produced none, on the same data under the same protocol.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.88\textwidth]{Figures/fig2_similarity_metric_robustness.pdf}
+\caption{Cosine against negative Euclidean distance at three seeds. The difference is directional on
+CIFAR-10 and not significant on either dataset.}
+\label{fig:similarity}
+\end{figure}
+
+\section{Threshold Strategy Without a Preset Budget}\label{sec:results-threshold}
+
+The third sub-question asks whether accept and reject can work without fixing an acceptance rate in
+advance. Three strategies were compared on the \texttt{drift\_conflict} carrier.
+
+The fixed threshold fails structurally, and its failure is the most unambiguous result in this
+chapter. Calibrating $\tau$ once from the warm-up distribution and freezing it drops acceptance to
+0.3\% on MNIST and 0.4\% on CIFAR-10 after warm-up. CIFAR-10 accuracy falls to 10.01\%, which is
+chance, and MNIST to 73.66\%. Figure~\ref{fig:threshold-screen} shows all three strategies at seed 42. The cause of the collapse is
+that $\|g_i\|$ shrinks as the model fits, so a threshold calibrated on early scores sits above almost
+the whole later distribution. A static threshold is the
+wrong object for a non-stationary score.
+
+One number in the appendix run index looks like it contradicts this and does not. The frozen
+threshold records 78.8\% recall on MNIST and 29.5\% on CIFAR-10, both of them respectable, while
+training on a third of a percent of the stream. Recall is computed on the score ranking rather than
+on the accept decision, following Section~\ref{sec:evaluation-criteria}, so a threshold that rejects
+almost everything leaves the ranking it was applied to untouched. The scores still separate; the
+policy built on them simply never acts. That is what makes the failure a threshold failure rather
+than a scoring one.
+% results/phase7_threshold/*/metrics.json
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{Figures/fig3a_threshold_stage1_screen.pdf}
+\caption{Threshold strategies at seed 42. The frozen threshold collapses on both datasets, while the
+adaptive rule trades selection rate against accuracy monotonically in $\beta$.}
+\label{fig:threshold-screen}
+\end{figure}
+
+The adaptive rule, $\tau = \mu_K + \beta\sigma_K$, behaves sensibly and tightens as the score
+distribution concentrates. Sweeping $\beta$ gives a monotonic trade-off, and $\beta = 1.0$
+over-tightens into its own failure mode at 44.20\% MNIST accuracy, discarding signal along with
+noise. At $\beta = 0.5$ it is statistically indistinguishable from the budget rule on accuracy. On MNIST
+the budget rule averages 92.50\% and the adaptive rule 91.86\% ($p = 0.7263$); on CIFAR-10 the
+order reverses, at 40.57\% for the budget rule against 43.29\% for the adaptive one
+($p = 0.4599$). On CIFAR-10 it also accepted less of the stream than the budget rule at every seed
+while matching its accuracy. That is the most concrete data-efficiency evidence in the programme,
+though it too is not significant.
+% results/phase7_threshold/multiseed_gate_results.json
+
+The weakness is not accuracy but predictability. On MNIST the adaptive rule's selection rate swings
+from 36.60\% to 10.31\% to 10.96\% across the three seeds, a factor of roughly three and a half,
+while accuracy stays inside a two-point band. The budget rule, which forces its rate by construction,
+varies between 48.93\% and 49.43\% over the same seeds. The self-tightening mechanism locks onto
+however quickly a clean score cluster happens to form in a given stream. Figure~\ref{fig:adaptive-instability} plots the per-seed rates. A practitioner therefore cannot
+predict what fraction of the data the adaptive rule will consume.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.62\textwidth]{Figures/fig3b_adaptive_selection_rate_instability.pdf}
+\caption{Per-seed selection rate on MNIST. The adaptive rule's accuracy is stable while the fraction
+of the stream it consumes is not.}
+\label{fig:adaptive-instability}
+\end{figure}
+
+The loosest setting deserves its own note, because at one seed it beats the pipeline this thesis puts
+forward on both of the axes reported in Table~\ref{tab:winners}. On MNIST, $\beta = 0$ reaches
+96.48\% accuracy with 98.9\% recall, against 93.29\% and 97.25\% for \texttt{drift\_conflict} under
+the budget rule. It gets there by accepting 81.96\% of the stream. Measured against GraNd's 50\%
+reduction that is not data selection, it is light pruning, and the third axis the thesis is judged on
+disappears. The comparison also does not hold on CIFAR-10, where $\beta = 0$ detects 26.2\% against
+the winning pipeline's 30.1\%. The setting is worth reporting for what it shows about the trade
+rather than as a competing configuration. On MNIST the cheapest way to buy both accuracy and
+detection is to accept more data, and using less data is the thing being asked for.
+% results/phase7_threshold/adaptive_b0_warmup200/metrics.json;
+% results/phase9_evaluate/all_results.json
+
+The answer to the third sub-question is a qualified no. Removing the preset budget is possible
+without losing accuracy, which is the positive part. What replaces it is a rate nobody can budget for
+in advance, which undercuts the reason for removing it. The budget rule stays the safer default and
+is used in the pipelines below.
+
+\paragraph{A caveat on the CIFAR-10 threshold comparison.} The CIFAR-10 threshold sweep ran on the
+\texttt{drift\_conflict} carrier, which the gate in Section~\ref{sec:results-reference} had already
+shown is not CIFAR-10's winning reference direction. That comparison is therefore validated on a
+pipeline this thesis does not put forward for that dataset. The conclusion is plausible but
+unconfirmed for CIFAR-10's actual winner, and re-running it is carried into
+Chapter~\ref{ch:conclusion}.
+% experiments/phase7_threshold_cifar.py; results/phase9_evaluate/PHASE9.md
+
+\section{CIFAR-100 and the Competence Precondition}\label{sec:results-cifar100}
+
+The pipeline above was transplanted to CIFAR-100 unchanged, altering only the number of output
+classes. Every evaluation axis came out negative, as Table~\ref{tab:cifar100} records.
+
+\begin{table}[htbp]
+\centering
+\caption{CIFAR-100 transplant (seed 42). Filtering costs accuracy, costs wall-clock time, and detects
+at or below chance. An AUROC below 0.5 means the ranking is reversed.}
+\label{tab:cifar100}
+\small
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Method & Accuracy & \makecell[r]{Selection\\rate} & Speedup & \makecell[r]{Recall\\@ 20\%} & AUROC \\
+\midrule
+\texttt{no\_filter}         & 19.69\% & 100.0\% & 1.00$\times$ & --      & -- \\
+\texttt{grad\_norm}         & 14.60\% & 51.48\% & 0.73$\times$ & 20.90\% & 0.513 \\
+\texttt{drift\_conflict}    & 11.43\% & 47.11\% & 0.41$\times$ & 12.12\% & 0.467 \\
+\texttt{corrected\_magnitude} & 10.50\% & 46.13\% & 0.60$\times$ & 13.82\% & 0.400 \\
+\bottomrule
+\end{tabular}
+\end{table}
+% results/cifar100_breadth/metrics.json
+
+The AUROC column says something stronger than that the method stopped working. At 0.400,
+\texttt{corrected\_magnitude} ranks corrupted samples \emph{above} clean ones on average, so it
+prefers exactly the data it was built to reject. An uninformative score would sit at 0.5, and this
+sits well below. The plain gradient norm, at 0.513, is the only rule not inverted. It degraded to
+uninformative rather than reversed.
+
+Set beside the earlier datasets, the pattern tracks how competent the underlying model is. Detection
+recall falls with model accuracy in the same order: MNIST reaches 97.3\% recall at 93.29\% model
+accuracy, CIFAR-10 reaches 30.1\% at 45.78\%, and CIFAR-100 reaches 13.8\% at 10.50\% with the
+ranking inverted.
+
+The accuracy in that sentence, and on the horizontal axis of Figure~\ref{fig:competence}, is the
+accuracy of the filtered run itself, since that is the figure available for all three datasets. It is
+worth being explicit about the direction of the reasoning, because a filtered accuracy is partly an
+outcome of the filtering the axis is being used to explain. Where an unfiltered control exists the
+ordering is the same and the spread is wider: 96.39\% on MNIST against 19.69\% on CIFAR-100. The
+claim does not rest on which of the two is plotted.
+% results/phase0_baseline/noisy_10pct/metrics.json;
+% results/cifar100_breadth/metrics.json (no_filter)
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{Figures/fig13_competence_precondition.pdf}
+\caption{(a) Recall of the corrupted samples against the accuracy of the filtered run itself, one
+point per dataset; the ordering is unchanged if the unfiltered controls are used where they exist.
+(b) Full ROC curves over all 50{,}000 CIFAR-100 decisions. Both corrected rules sit below the
+diagonal, so the ranking is reversed rather than merely uninformative, while the gradient norm
+degrades to chance.}
+\label{fig:competence}
+\end{figure}
+
+The mechanism follows from how the score is built. Both rules depend on a per-class control variate
+$c_k$ estimated online from accepted samples, and on the residual $(p - e_y)$ that drives the
+last-layer gradient. For $c_k$ to mean anything the model's representations must already cluster by
+class, and for the residual to be distinctive the model must have some confidence in the true class.
+A model at 10.50\% accuracy on a hundred-way problem has neither, and neither does the unfiltered
+control at 19.69\%.
+Figure~\ref{fig:competence} plots the collapse against model accuracy across all three datasets. The quantity being compared against
+is noise, and comparing against noise systematically is worse than not comparing at all.
+
+This suggests a different reading of the second sub-question. Rather than a preference that varies by
+dataset, the method may carry a \emph{precondition}: the model must already be competent enough that
+gradient direction encodes class consensus, and below that point it does not degrade gracefully but
+reverses. Stated that way the condition is one a practitioner can check in advance, which a
+dataset-by-dataset rule of thumb is not.
+
+The evidence supports the direction of that reading rather than its strength, for two reasons. The
+experiment ran at one seed and does not meet the three-seed bar applied elsewhere. And the confound is
+not separated: moving from CIFAR-10 to CIFAR-100 lowers model competence and raises the class count at
+the same time, with $c_k$ estimated from roughly 500 rather than 5{,}000 samples per class, and a
+200-sample warm-up seeding only about two samples per class. Three points on a monotone curve, one of
+them single-seed and confounded, establish a pattern worth testing, not a law. The cleanest separating
+experiment is to cripple a CIFAR-10 model to comparable accuracy while holding the class count at ten,
+and it has not been run.
+% results/cifar100_breadth/CIFAR100.md
+
+\section{How Much the Noise Protocol Carries}\label{sec:results-noise-protocol}
+
+Section~\ref{sec:setup-noise-protocol} records that the injector relabels using the model at
+initialisation, which concentrates 91.5\% of the corrupted MNIST labels on two classes and leaves
+three classes untouched. That raises a question the results so far cannot answer. A per-class drift
+score is built to notice a class whose incoming gradients conflict with its own history, and a stream
+in which 4{,}394 foreign images all arrive labelled 1 is close to the best case for such a score. How
+much of the MNIST figure belongs to the method, and how much to the shape of the noise?
+
+Separating the two needs a harder stream. The injector was re-run against a scorer trained for one
+epoch to 97.76\% accuracy, so that the arg max over the non-true classes reflects the image rather
+than the initialisation, and both winning MNIST rules were run against each version.
+Table~\ref{tab:noise-protocol} reports the four runs.
+
+\begin{table}[htbp]
+\centering
+\caption{The same two rules under both injectors (MNIST, seed 42, 50\% budget). The trained scorer
+produces genuine confusions and spreads them over all ten classes; detection falls but stays well
+above the 20\% chance line.}
+\label{tab:noise-protocol}
+\small
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+Injector & Scoring rule & Accuracy & \makecell[r]{Selection\\rate} & \makecell[r]{Recall\\@ 20\%} & AUROC \\
+\midrule
+model at initialisation & \texttt{drift\_conflict} & 93.29\% & 49.14\% & 97.25\% & 0.952 \\
+model at initialisation & \texttt{grad\_norm}      & 96.43\% & 48.41\% &  0.00\% & 0.026 \\
+\midrule
+trained scorer          & \texttt{drift\_conflict} & 84.24\% & 49.40\% & 71.75\% & 0.843 \\
+trained scorer          & \texttt{grad\_norm}      & 96.63\% & 48.85\% &  0.05\% & 0.023 \\
+\bottomrule
+\end{tabular}
+\end{table}
+% results/noise_protocol_check/metrics.json
+
+The relabelling itself becomes what the protocol intends. No class takes more than 19.4\% of the
+corrupted labels, every class receives some, and the most frequent substitutions are 7 to 9, 9 to 4
+and 3 to 5, which are the confusions a reader would expect of a model that can see the digit. Against
+that stream \texttt{drift\_conflict} recovers 71.75\% of the corruption rather than 97.25\%, and the
+accuracy it gives up against \texttt{grad\_norm} widens from 3.1 points to 12.4.
+
+The method survives the change. A recall of 71.75\% against a chance line of 20\%, at an AUROC of
+0.843, is a real signal on noise that carries no class structure to exploit. What does not survive is
+the headline comparison. The 97.3\% figure is specific to the injector as implemented, and TracIn's
+93\% was measured on the harder kind of noise, so the two are not like for like.
+Section~\ref{sec:results-benchmarks} states that verdict accordingly.
+
+\texttt{grad\_norm} behaves the same way under both injectors, and its numbers are worth reading
+carefully. An AUROC of 0.026 and 0.023 is not an absence of signal. It is a near-perfect detector
+running backwards: magnitude identifies the corrupted samples almost exactly and then ranks them at
+the top, so a rule that prefers large gradients trains on precisely the data it should discard. That
+this barely moves between the two protocols places the inversion in the score rather than in the
+noise, and it is the clearest evidence in this work for the failure mode
+Section~\ref{sec:results-scoring} opened with.
+
+The check ran at one seed, on MNIST only, with a scorer trained for a single epoch. A scorer trained
+to convergence would produce harder confusions still, so 71.75\% is better read as an upper bound on
+what a converged injector would leave than as a second headline figure.
+% results/noise_protocol_check/metrics.json; experiments/noise_protocol_check.py
+
+\section{Benchmark Synthesis}\label{sec:results-benchmarks}
+
+Aggregating all 83 runs gives one winning pipeline per dataset, in Table~\ref{tab:winners}. No
+configuration wins both.
+
+\begin{table}[htbp]
+\centering
+\caption{The winning pipeline per dataset (seed 42). Recall follows TracIn's convention; the logged
+precision is in parentheses.}
+\label{tab:winners}
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}lllrrr@{}}
+\toprule
+Dataset & Reference direction & \makecell{Thresh-\\old} & Accuracy &
+\makecell[r]{Selection\\rate} & \makecell[r]{Recall\\@ 20\%} \\
+\midrule
+MNIST    & \texttt{drift\_conflict} (cosine) & budget & 93.29\% & 49.14\% & 97.3\% (48.63\%) \\
+CIFAR-10 & \texttt{corrected\_magnitude}     & budget & 45.78\% & 48.63\% & 30.1\% (15.04\%) \\
+\bottomrule
+\end{tabular}
+\end{table}
+% results/phase9_evaluate/all_results.json
+
+Against the three published targets the outcome is mixed, and one of them changes sign under the
+correction derived in Section~\ref{sec:setup-evaluation}.
+
+\emph{Data reduction} is met on both datasets. GraNd's benchmark is a 50\% reduction, and both
+pipelines accept close to half the stream, at 49.14\% and 48.63\%. MNIST gives up 3.10 percentage
+points of accuracy against the noisy full-data control.
+
+\emph{Noise detection} needs stating in two parts. MNIST's 48.63\% precision converts to 97.3\%
+recall, which sits 2.7 points from a perfect ranking and above TracIn's 93\% target. That already
+reverses what earlier phases of this work recorded, which compared a precision figure against a
+recall benchmark and concluded the method fell 44 points short. But the comparison does not survive
+Section~\ref{sec:results-noise-protocol}. TracIn's 93\% was measured on labels assigned by a
+converged model, and this work's 97.3\% on labels assigned by an untrained one; against a trained
+scorer the same pipeline recovers 71.75\%. The target is therefore not met in the sense the
+comparison implies, and the honest verdict is that the two figures are not comparable. CIFAR-10's
+30.1\% recall fails against the 80\% target under either reading.
+
+\emph{Training speedup} fails, and not narrowly. The MNIST winning pipeline takes 215.16 seconds
+against the full-data control's 105.18, a ratio of 0.49$\times$. It runs 2.05 times slower rather
+than two to three times faster. This holds across every filtered MNIST run on disk, all 56 of them,
+none reaching a ratio above 0.95, so it is a property of the approach and not of one configuration. The cause is visible in the loop
+itself. A gradient is computed for every streamed sample in order to score it, including the roughly
+half that are then rejected, so scoring is paid on the full stream while only training cost falls.
+The honest reframing is that this pipeline delivers data efficiency, reaching comparable accuracy on
+about half the samples, and not wall-clock speedup. Those are different claims, and only the first
+holds. Figure~\ref{fig:benchmarks} puts all three verdicts side by side.
+% results/phase9_evaluate/PHASE9.md; src/streaming/loop.py
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{Figures/fig5_benchmark_synthesis.pdf}
+\caption{Benchmark synthesis. The data-efficiency target is met on both datasets. MNIST clears the
+TracIn line numerically once precision and recall are reconciled, but the two figures were measured
+on different label noise and the verdict is inconclusive rather than met
+(Section~\ref{sec:results-noise-protocol}); CIFAR-10 falls short under either reading. The speedup
+target fails because scoring is paid on every sample, including the rejected ones.}
+\label{fig:benchmarks}
+\end{figure}
+
+Table~\ref{tab:benchmarks} states the three verdicts against their published targets, and
+Table~\ref{tab:phase-verdicts} closes the chapter with the headline result of each resolved phase.
+
+\input{chapters/tables.tex}

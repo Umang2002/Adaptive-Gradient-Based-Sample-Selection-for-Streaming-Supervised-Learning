@@ -1,0 +1,13 @@
+defaults:
+  - base
+
+experiment: phase1_prototype
+description: "Minimal streaming prototype. 2-layer CNN, MNIST, no BN, batch=1."
+
+streaming:
+  method: gradient_norm   # GraNd — simplest scoring to get pipeline running
+  similarity: cosine
+  reference: average_grads
+  threshold:
+    strategy: budget
+    budget: 0.5           # accept top 50%

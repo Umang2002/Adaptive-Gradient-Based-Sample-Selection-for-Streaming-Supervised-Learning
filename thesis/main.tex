@@ -1,0 +1,385 @@
+%%%%%%%%%%%%%%%%%%%
+%% imports
+%%%%%%%%%%%%%%%%%%%
+\documentclass[12pt,twoside,a4paper,parskip]{scrbook} % oneside for writing, twoside for submission (space for comments on the print)
+\setcounter{tocdepth}{1} % depth of table of contents, for debugging purposes
+\usepackage[utf8]{inputenc} % define the encoding type for LateX, may be obsolete in newer versions of LateX
+\usepackage{csquotes} % helper package for quotes
+\usepackage[english]{babel} % language support, multiple languages can also be listed
+\usepackage{floatflt} % wrap text around tables and figures, useful for some templates
+\usepackage{graphicx} % \includegraphics; driver auto-detected, so this also works under XeLaTeX/LuaLaTeX
+\usepackage[hidelinks]{hyperref} % used for cross-referencing in LateX, hidelinks is an option to better format links
+\usepackage{xcolor} % color management
+\usepackage{amssymb} % symbol support
+\usepackage{textcomp} % text symbol support
+\usepackage{nicefrac} % better formatting for fractions
+\usepackage{scrhack} % definition of macros 
+\usepackage{pdfpages} % include pdf pages in LaTeX
+\usepackage{float} % floating objects (i.e. figures, tables)
+\usepackage{pdflscape} % better pdf support with more options
+\usepackage[verbose]{placeins} % checks that floats are within bounds - verbose adds extra logs
+\usepackage[markcase=ignoreuppercase,headsepline,plainfootsepline]{scrlayer-scrpage} % manage page styles, markcase: automatic typesetting in heads, headsepline: line underneath the headerm, plainfootsepline: rule above the footer
+\usepackage[ruled,vlined]{algorithm2e} % algorithm environment, ruled: algorithm with line at the top and bottom. Caption is not centered but at the beginning of the algorithm, vlined: vertical line followed by a small horizontal line between the start and the end of each block
+\usepackage{listings} % used to display nicely formatted source code 
+\usepackage{caption} % adds captions to figures, tables, equations... with correct number assignments
+\usepackage{subcaption} % adds subcaptions to subfigures, useful for more complex figures, has to be imported after the caption package
+\usepackage{epstopdf} % needed to use .eps 
+\usepackage{longtable} % enables long tables over page boundaries
+\usepackage{setspace} % sets line spacing
+\usepackage{booktabs} % better line management and line separation within tables
+\usepackage[sortcites,style=numeric,backend=biber,doi=false,isbn=false,url=false,eprint=false]{biblatex} % good package for bibliography support in LaTeX with biber backend, sortcites: sorting bibliography (name, title, year), style=numeric: standard numeric citation style (recommended!), doi/isbn/url/eprint=false: hide links in bibliography (recommended for clean bibliography!)
+\usepackage{makecell} % tabular column heads and multilined cells
+\usepackage{multirow} % row-spanning cells, used in the benchmark table
+\usepackage{amsmath} % math support
+\usepackage{dsfont} % \mathds{1} indicator function, used in ch. 3
+\usepackage{tabularx} % width-constrained tables (X columns), used in ch. 2 and the benchmark table
+\usepackage[htt]{hyphenat} % allow line breaks inside \texttt{...}: file paths and identifiers
+\emergencystretch=3em % last-resort stretch so long identifiers do not overrun the margin
+\DeclareMathOperator*{\argmin}{arg\,min} % used in ch. 2, eq. erm
+\addbibresource{bibliography.bib} % biblatex/biber resource
+
+%%%%%%%%%%%%%%%%%%%
+%% definitionsS
+%%%%%%%%%%%%%%%%%%%
+\def\BaAuthor{Umang Ashokbhai Dobariya}
+\def\BaAuthorStudyProgram{Artificial Intelligence} 
+\def\BaType{Master Thesis}
+\def\BaTitle{Adaptive Gradient-Based Sample Selection for Streaming Supervised Learning}
+\def\BaSupervisorOne{Prof. Dr. rer. nat. habil. Frank-Michael Schleif}
+\def\BaSupervisorTwo{Prof. Maximilian Münch}
+\def\BaDeadline{\SubmitDate}
+\def\SubmitDate{15.09.2026}
+\def\git{https://github.com/.../...}
+
+% option to generate anonymous submission for plagiarism scan!
+\ifdefined\iswithfullname
+\def\ShowBaAuthor{\BaAuthor}
+\else
+\def\ShowBaAuthor{Umang Ashokbhai Dobariya}
+\fi
+
+\hypersetup{
+pdfauthor={\ShowBaAuthor},
+pdftitle={\BaTitle},
+pdfsubject={Streaming supervised learning, single-sample selection},
+pdfkeywords={streaming learning, sample selection, gradient alignment, reference direction, SCAFFOLD, label noise}
+}
+
+%%%%%%%%%%%%%%%%%%%
+%% configs to include
+%%%%%%%%%%%%%%%%%%%
+\colorlet{punct}{red!60!black}
+\definecolor{background}{HTML}{EEEEEE}
+\definecolor{delim}{RGB}{20,105,176}
+\colorlet{numb}{magenta!60!black}
+
+\definecolor{gray}{rgb}{0.4,0.4,0.4}
+\definecolor{darkblue}{rgb}{0.0,0.0,0.6}
+\definecolor{cyan}{rgb}{0.0,0.6,0.6}
+
+\definecolor{pblue}{rgb}{0.13,0.13,1}
+\definecolor{pgreen}{rgb}{0,0.5,0}
+\definecolor{pred}{rgb}{0.9,0,0}
+\definecolor{pgrey}{rgb}{0.46,0.45,0.48}
+
+\lstset{
+  basicstyle=\ttfamily,
+  columns=fullflexible,
+  showstringspaces=false,
+  commentstyle=\color{gray}\upshape
+  linewidth=\textwidth
+}
+
+\lstdefinelanguage{json}{
+    basicstyle=\normalfont\ttfamily,
+    numbers=left,
+    numberstyle=\scriptsize,
+    stepnumber=1,
+    numbersep=8pt,
+    showstringspaces=false,
+    breaklines=true,
+    backgroundcolor=\color{background},
+    literate=
+     *{0}{{{\color{numb}0}}}{1}
+      {1}{{{\color{numb}1}}}{1}
+      {2}{{{\color{numb}2}}}{1}
+      {3}{{{\color{numb}3}}}{1}
+      {4}{{{\color{numb}4}}}{1}
+      {5}{{{\color{numb}5}}}{1}
+      {6}{{{\color{numb}6}}}{1}
+      {7}{{{\color{numb}7}}}{1}
+      {8}{{{\color{numb}8}}}{1}
+      {9}{{{\color{numb}9}}}{1}
+      {:}{{{\color{punct}{:}}}}{1}
+      {,}{{{\color{punct}{,}}}}{1}
+      {\{}{{{\color{delim}{\{}}}}{1}
+      {\}}{{{\color{delim}{\}}}}}{1}
+      {[}{{{\color{delim}{[}}}}{1}
+      {]}{{{\color{delim}{]}}}}{1},
+}
+
+\lstset{language=xml,
+  morestring=[b]",
+  morestring=[s]{>}{<},
+  morecomment=[s]{<?}{?>},
+  stringstyle=\color{black},
+  numbers=left,
+  numberstyle=\scriptsize,
+  stepnumber=1,
+  numbersep=8pt,
+  identifierstyle=\color{darkblue},
+  keywordstyle=\color{cyan},
+  backgroundcolor=\color{background},
+  morekeywords={xmlns,version,type}% list your attributes here
+}
+
+\lstset{language=Java,
+  showspaces=false,
+  showtabs=false,
+  tabsize=4,
+  breaklines=true,
+  keepspaces=true,
+  numbers=left,
+  numberstyle=\scriptsize,
+  stepnumber=1,
+  numbersep=8pt,
+  showstringspaces=false,
+  breakatwhitespace=true,
+  commentstyle=\color{pgreen},
+  keywordstyle=\color{pblue},
+  stringstyle=\color{pred},
+  basicstyle=\ttfamily,
+  backgroundcolor=\color{background},
+%  moredelim=[il][\textcolor{pgrey}]{$$},
+%  moredelim=[is][\textcolor{pgrey}]{\%\%}{\%\%}
+}
+\newcommand*{\forcetwoside}[1][1]{%
+ \begingroup
+   \cleardoubleoddpage
+   \KOMAoptions{titlepage=true}% useful e.g. for scrartcl
+   \csname @twosidetrue\endcsname
+   \maketitle[{#1}]
+ \endgroup
+}
+\def\c#1{\mathcal{#1}}
+% compact yes/no/partial marks for the positioning table in ch. 2
+\newcommand{\xyes}{\ensuremath{\checkmark}}
+\newcommand{\xno}{\ensuremath{\times}}
+\newcommand{\xpart}{\ensuremath{\circ}}
+\newcommand{\xna}{--}
+\ifdefined\DeclareUnicodeCharacter\DeclareUnicodeCharacter{2212}{-}\fi % pdfLaTeX only; XeTeX handles U+2212 natively
+
+\begin{document}
+
+%%%%%%%%%%%%%%%%%%%
+%% Title page
+%%%%%%%%%%%%%%%%%%%
+\ifdefined\print
+\newgeometry{centering}    %%% make the page centered on paper
+\begin{titlepage}
+	\newcommand{\HRule}{\rule{\linewidth}{0.5mm}}
+	\centering
+	\begin{center}
+		\vspace*{.06\textheight}	
+		\HRule \\[0.4cm] % Horizontal line
+		{\huge \bfseries \BaTitle \par}\vspace{0.4cm} % Thesis title
+		\HRule \\[1.5cm] % Horizontal line
+		\vspace{4.5cm}
+		\begin{minipage}[t]{0.4\textwidth}
+
+		\centering
+		{\large \BaAuthor} 
+
+		\end{minipage}
+		\vfill
+		\vspace*{.1\textheight}
+		{\large \BaType}\\[0.5cm] % Thesis type
+		{\large University of Applied Sciences Würzburg-Schweinfurt}\\[0.5cm]
+		{\large \SubmitDate}\\[4cm] % Date
+		\vfill
+	\end{center}
+\end{titlepage}
+\restoregeometry
+\fi
+
+\frontmatter
+\titlehead{%  {\centering side head}
+  {Technical University of Applied Sciences Würzburg-Schweinfurt (THWS)\\
+   Faculty of Computer Science and Business Information Systems\\\\
+	}}
+\subject{\BaType}
+\title{\BaTitle\\[15mm]}
+\subtitle{\normalsize{submitted to the Technical University of Applied Sciences W\"{u}rzburg-Schweinfurt in the Faculty of Computer Science and Business Information Systems to complete a course of studies in \BaAuthorStudyProgram}}
+\author{\ShowBaAuthor}
+\date{\normalsize{Submitted on: \BaDeadline}}
+\publishers{
+  \normalsize{Initial examiner: \BaSupervisorOne}\\
+  \normalsize{Secondary examiner: \BaSupervisorTwo}\\
+}
+\lowertitleback{
+\centering\includegraphics[width=4cm]{Figures/barcode.png}
+}
+\forcetwoside
+
+
+%%%%%%%%%%%%%%%%%%%
+%% abstract
+%%%%%%%%%%%%%%%%%%%
+
+\section*{Abstract (en)}
+
+Training data does not always arrive as a fixed dataset. In a stream, labelled samples come one at a time
+and each has to be accepted or rejected before the next appears, with no replay and no look-ahead.
+Established gradient-based methods do not fit that constraint: TracIn needs saved checkpoints,
+GraNd and GRAD-MATCH the full dataset. Each incoming gradient is scored against a reference
+direction maintained online and updated only on acceptance. Four design choices are
+compared over 83 configurations on MNIST and CIFAR-10, plus a CIFAR-100 breadth check: scoring,
+similarity, reference direction and threshold. Every run carries 10\%
+adversarial label noise, set to the highest-scoring wrong class rather than a random one.
+
+No reference averaged over all classes holds accuracy and detection at once, and an oracle built
+from clean held-out data does not resolve it either. Maintaining the reference per
+class and applying SCAFFOLD's drift correction inside the accept/reject score does. On MNIST the
+resulting rule reaches 93.29\% accuracy and recovers 97.3\% of the corrupted samples in the
+inspected top 20\%, on roughly half the stream. The placement matters: three of six variants
+correct only the training update and come to prefer the corrupted data. The rule does not
+transfer as one formula: a magnitude-based variant wins on CIFAR-10, both directions of the split significant over
+three seeds, and on CIFAR-100 detection inverts to an AUROC of 0.400, which points at model
+competence rather than the dataset. Both pipelines meet GraNd's 50\% data-reduction target.
+The comparison against TracIn's detection figure does not hold, since the two rest on label
+noise of unequal difficulty, and the GRAD-MATCH speedup target fails outright: scoring needs
+a gradient for every arriving sample, so the pipeline runs 2.05 times slower than full-data
+training. Selective training of this kind buys data efficiency, not wall-clock time.
+
+% cSpell:disable
+\section*{Abstract (de)}
+
+Trainingsdaten liegen nicht immer als fester Datensatz vor. In einem Datenstrom treffen gelabelte
+Beispiele einzeln ein, und jedes muss angenommen oder verworfen werden, bevor das n\"achste
+eintrifft, ohne Wiederholung und ohne Vorausschau. Etablierte gradientenbasierte Verfahren passen
+nicht zu dieser Einschr\"ankung: TracIn ben\"otigt gespeicherte Checkpoints, GraNd und GRAD-MATCH
+den vollst\"andigen Datensatz. Jeder eingehende Gradient wird gegen eine Referenzrichtung bewertet,
+die online gef\"uhrt und nur bei einer Annahme aktualisiert wird. Vier Entwurfsentscheidungen
+werden \"uber 83 Konfigurationen auf MNIST und CIFAR-10 verglichen, erg\"anzt um eine Pr\"ufung auf
+CIFAR-100: Bewertung, \"Ahnlichkeit, Referenzrichtung und Schwellwert. Alle L\"aufe verwenden 10\%
+adversariales Label-Rauschen, gesetzt auf die h\"ochstbewertete falsche Klasse statt auf eine
+zuf\"allige.
+
+Keine \"uber alle Klassen gemittelte Referenz h\"alt Genauigkeit und Erkennung zugleich, und eine
+Orakel-Referenz aus sauberen zur\"uckgehaltenen Daten l\"ost diesen Zielkonflikt ebenfalls nicht.
+Eine klassenweise gef\"uhrte Referenz zusammen mit der Drift-Korrektur von SCAFFOLD innerhalb der
+Annahme- und Verwerfungsentscheidung l\"ost ihn. Auf MNIST erreicht die resultierende Regel 93.29\%
+Genauigkeit und findet 97.3\% der verf\"alschten Beispiele innerhalb der gepr\"uften obersten 20\%
+wieder, bei etwa der H\"alfte des Stroms. Der Ort der Korrektur ist entscheidend: drei von sechs
+Varianten korrigieren nur das Trainingsupdate und bevorzugen am Ende die verf\"alschten Daten. Die
+Regel \"ubertr\"agt sich nicht als eine einzige Formel: auf CIFAR-10 gewinnt eine
+magnitudenbasierte Variante, beide Richtungen der Aufspaltung sind \"uber drei Seeds signifikant,
+und auf CIFAR-100 kehrt sich die Erkennung zu einer AUROC von 0.400 um, was auf die Kompetenz des
+Modells und nicht auf den Datensatz hindeutet. Beide Pipelines erreichen die 50\% Datenreduktion
+von GraNd. Der Vergleich mit dem Erkennungswert von TracIn h\"alt nicht stand, da beide auf
+Label-Rauschen unterschiedlicher Schwierigkeit beruhen, und das Beschleunigungsziel von GRAD-MATCH
+wird deutlich verfehlt: die Bewertung ben\"otigt f\"ur jedes eintreffende Beispiel einen
+Gradienten, sodass die Pipeline 2.05-mal langsamer l\"auft als das Training auf allen Daten.
+Selektives Training dieser Art bringt Dateneffizienz, keine Laufzeitersparnis.
+% cSpell:enable
+
+\newpage
+\chapter*{Acknowledgment}
+
+I thank Prof. Dr. rer. nat. habil. Frank-Michael Schleif and Manuel Röder for supervising this
+thesis. The questions they kept returning to, which gradient representation the decision should be
+built on and what the reference direction ought to be, shaped the direction of the work more than
+anything else, and their insistence on a minimal working prototype before any breadth saved me from
+a great deal of wasted effort. I also thank Prof. Maximilian M\"unch for acting as secondary
+examiner.
+
+Several of the results reported here are negative, and I am grateful for an environment in which a
+result that did not work could be written up as a finding rather than hidden. The failure of the
+class-averaged reference cost weeks before it was understood, and understanding it turned out to be
+the most useful thing in the thesis.
+
+Finally, I thank my family for their support throughout the degree, and my fellow students at THWS
+for the discussions that helped me see problems I had stopped noticing on my own.
+
+%%%%%%%%%%%%%%%%%%%
+%% toc
+%%%%%%%%%%%%%%%%%%%
+\tableofcontents
+
+
+
+%%%%%%%%%%%%%%%%%%%
+%% Main part of the thesis
+%%%%%%%%%%%%%%%%%%%
+\mainmatter
+
+\include{chapters/01_introduction}
+\include{chapters/02_foundation_and_related_work}
+\include{chapters/03_problem_formulation}
+\include{chapters/04_proposed_method}
+\include{chapters/05_implementation}
+\include{chapters/06_experimental_setup}
+\include{chapters/07_results_analysis}
+\include{chapters/08_conclusion}
+
+\backmatter
+%%%%%%%%%%%%%%%%%%%
+%% create figure list
+%%%%%%%%%%%%%%%%%%%
+
+% \cleardoublepage
+% \phantomsection
+% \addcontentsline{toc}{chapter}{\listfigurename}
+% \listoffigures   % optional at THWS; re-enable if the faculty requires it
+
+%%%%%%%%%%%%%%%%%%%
+%% create tables list
+%%%%%%%%%%%%%%%%%%%
+%\listoftables
+
+%%%%%%%%%%%%%%%%%%%
+%% create listings list
+%%%%%%%%%%%%%%%%%%%
+%\lstlistoflistings
+
+%%%%%%%%%%%%%%%%%%%
+%% create appendix
+%%%%%%%%%%%%%%%%%%%
+\cleardoublepage
+\phantomsection
+\include{chapters/09_appendix}
+
+%%%%%%%%%%%%%%%%%%%
+%% create bibliography
+%%%%%%%%%%%%%%%%%%%
+\cleardoublepage
+\phantomsection
+\addcontentsline{toc}{chapter}{Literature}
+% \nocite{*} % would print uncited entries; all 27 are cited, so it is not needed
+\printbibliography
+
+%%%%%%%%%%%%%%%%%%%
+%% declaration on oath
+%%%%%%%%%%%%%%%%%%%
+\addchap{Declaration on oath}
+
+I hereby certify that I have written my master thesis independently and have not yet submitted it for examination purposes elsewhere. All sources and aids used are listed, literal and meaningful quotations have been marked as such.
+
+\vspace{20pt}
+\begin{flushright}
+$\overline{~~~~~~~~~~~~~~~~~\mbox{\ShowBaAuthor, \SubmitDate}~~~~~~~~~~~~~~~~~}$
+\end{flushright}
+
+\addchap{Consent to plagiarism check}
+
+I hereby agree that my submitted work may be sent to PlagScan (www.plagscan.com) in digital form for the purpose of checking for plagiarism and that it may be temporarily (max. 5~years) stored in the database maintained by PlagScan as well as personal data which are part of this work may be stored there.
+
+\begin{small}
+Consent is voluntary. Without this consent, the plagiarism check cannot be prevented by removing all personal data and protecting the copyright requirements. Consent to the storage and use of personal data may be revoked at any time by notifying the faculty.
+\end{small}
+
+\vspace{20pt}
+\begin{flushright}
+$\overline{~~~~~~~~~~~~~~~~~\mbox{\ShowBaAuthor, \SubmitDate}~~~~~~~~~~~~~~~~~}$
+\end{flushright}
+\end{document}

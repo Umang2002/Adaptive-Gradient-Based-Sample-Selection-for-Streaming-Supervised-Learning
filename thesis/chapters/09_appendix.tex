@@ -1,0 +1,222 @@
+% ============================================================
+% Appendix — per-seed gate values and the complete run index.
+% Table body in sec:appendix-runs is generated from
+% results/phase9_evaluate/all_results.json.
+% ============================================================
+
+\chapter*{Appendix}\label{appendix}
+\addcontentsline{toc}{chapter}{Appendix}
+\setcounter{section}{0}
+\renewcommand{\thesection}{A.\arabic{section}}
+\renewcommand{\thetable}{A.\arabic{table}}
+\setcounter{table}{0}
+
+\section{Per-Seed Values Behind the Three Gates}\label{sec:appendix-seeds}
+
+Chapter~\ref{ch:results} reports the three multi-seed comparisons as means and $p$-values.
+The per-seed numbers are given here, since three seeds is a weak-powered test and the
+means alone do not show whether the two conditions ever overlap. Detection figures are
+recall at the top-20\% inspection depth, converted from the logged precision as
+Section~\ref{sec:setup-evaluation} describes.
+
+\begin{table}[htbp]
+\centering
+\caption{Reference-direction gate (Section~\ref{sec:results-reference}), seeds
+$\{42, 7, 123\}$, paired $t$-test on noise recall. The two conditions do not overlap on
+either dataset, which is what allows three seeds to separate them.}
+\label{tab:appendix-gate5}
+\small
+\begin{tabular}{@{}llrrrrr@{}}
+\toprule
+Dataset & Reference direction & Seed 42 & Seed 7 & Seed 123 & Mean & $p$ \\
+\midrule
+\multirow{2}{*}{MNIST}
+ & \texttt{drift\_conflict}      & 97.3\% & 97.4\% & 96.4\% & 97.0\% & \multirow{2}{*}{0.0094} \\
+ & \texttt{corrected\_magnitude} & 81.4\% & 86.0\% & 83.2\% & 83.5\% & \\
+\midrule
+\multirow{2}{*}{CIFAR-10}
+ & \texttt{drift\_conflict}      & 22.4\% & 22.6\% & 21.8\% & 22.3\% & \multirow{2}{*}{0.0111} \\
+ & \texttt{corrected\_magnitude} & 30.1\% & 27.9\% & 28.8\% & 28.9\% & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Similarity gate (Section~\ref{sec:results-similarity}), seeds $\{42, 1, 2\}$,
+paired $t$-test on noise recall. Here the per-seed ranges do overlap, which is the
+result.}
+\label{tab:appendix-gate6}
+\small
+\begin{tabular}{@{}llrrrrr@{}}
+\toprule
+Dataset & Similarity & Seed 42 & Seed 1 & Seed 2 & Mean & $p$ \\
+\midrule
+\multirow{2}{*}{MNIST}
+ & cosine          & 97.3\% & 90.4\% & 96.8\% & 94.8\% & \multirow{2}{*}{0.5684} \\
+ & neg.\ Euclidean & 96.4\% & 96.7\% & 96.1\% & 96.4\% & \\
+\midrule
+\multirow{2}{*}{CIFAR-10}
+ & cosine          & 22.4\% & 22.0\% & 23.1\% & 22.5\% & \multirow{2}{*}{0.2050} \\
+ & neg.\ Euclidean & 26.8\% & 27.7\% & 22.9\% & 25.8\% & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Threshold gate (Section~\ref{sec:results-threshold}), seeds $\{42, 1, 2\}$,
+paired $t$-test on accuracy. Selection rate is given alongside because it, rather than
+accuracy, is what separates the two rules: the adaptive rule's own rate moves by a factor
+of 3.6 across MNIST seeds while its accuracy stays inside a two-point band.}
+\label{tab:appendix-gate7}
+\small
+\begin{tabular}{@{}llrrrrr@{}}
+\toprule
+Dataset & Threshold & Seed 42 & Seed 1 & Seed 2 & Mean & $p$ \\
+\midrule
+\multicolumn{7}{@{}l}{\textit{Final test accuracy}} \\
+\multirow{2}{*}{MNIST}
+ & budget                & 93.29\% & 89.81\% & 94.40\% & 92.50\% & \multirow{2}{*}{0.7263} \\
+ & adaptive $\beta{=}0.5$ & 90.72\% & 92.34\% & 92.51\% & 91.86\% & \\
+\multirow{2}{*}{CIFAR-10}
+ & budget                & 46.32\% & 38.59\% & 36.80\% & 40.57\% & \multirow{2}{*}{0.4599} \\
+ & adaptive $\beta{=}0.5$ & 45.50\% & 38.89\% & 45.49\% & 43.29\% & \\
+\midrule
+\multicolumn{7}{@{}l}{\textit{Selection rate}} \\
+\multirow{2}{*}{MNIST}
+ & budget                & 49.14\% & 49.43\% & 48.93\% & 49.17\% & \\
+ & adaptive $\beta{=}0.5$ & 36.60\% & 10.31\% & 10.96\% & 19.29\% & \\
+\multirow{2}{*}{CIFAR-10}
+ & budget                & 47.92\% & 42.63\% & 46.69\% & 45.75\% & \\
+ & adaptive $\beta{=}0.5$ & 40.98\% & 32.75\% & 42.53\% & 38.75\% & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\FloatBarrier
+\section{Complete Run Index}\label{sec:appendix-runs}
+
+Every run aggregated in Chapter~\ref{ch:results} is listed below, grouped by phase.
+Chapter~\ref{ch:results} reports curated subsets, so this table is the full record of what
+was executed. Accuracy is final top-1 on the held-out test set, selection rate is accepted
+over streamed, and recall is at the top-20\% inspection depth. A dash marks a quantity
+that is undefined for that run: recall is undefined for the clean controls, which contain
+no mislabelled samples to recover.
+
+\begin{footnotesize}
+\setlength{\tabcolsep}{3.5pt}
+\begin{longtable}{@{}llrrrrr@{}}
+\toprule
+Run & Dataset & Seed & Acc. & Sel. & Recall & Time \\
+\midrule
+\endfirsthead
+\toprule
+Run & Dataset & Seed & Acc. & Sel. & Recall & Time \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+\midrule
+\multicolumn{7}{@{}l}{\textit{Phase 0 --- full-data baselines}}\\
+\midrule
+clean & MNIST & 42 & 98.20 & 100.00 & -- & 104 \\
+noisy\_10pct & MNIST & 42 & 96.39 & 100.00 & 19.7 & 105 \\
+\midrule
+\multicolumn{7}{@{}l}{\textit{Phase 1 --- prototype}}\\
+\midrule
+clean\_budget50 & MNIST & 42 & 10.28 & 39.60 & -- & 147 \\
+noisy\_10pct\_budget50 & MNIST & 42 & 91.73 & 52.18 & 75.6 & 190 \\
+noisy\_10pct\_budget70 & MNIST & 42 & 96.74 & 95.24 & 92.6 & 202 \\
+noisy\_10pct\_budget90 & MNIST & 42 & 96.42 & 99.95 & 92.5 & 188 \\
+\midrule
+\multicolumn{7}{@{}l}{\textit{Phase 4 --- scoring metrics}}\\
+\midrule
+alignment & MNIST & 42 & 46.68 & 47.43 & 60.0 & 145 \\
+alignment\_warmup2000 & MNIST & 42 & 49.41 & 47.04 & 59.8 & 162 \\
+combined & MNIST & 42 & 95.82 & 50.24 & 0.2 & 162 \\
+combined\_warmup0 & MNIST & 42 & 96.18 & 48.68 & 0.0 & 232 \\
+combined\_warmup1000 & MNIST & 42 & 95.63 & 49.14 & 0.0 & 230 \\
+combined\_warmup2000 & MNIST & 42 & 76.35 & 49.23 & 92.0 & 174 \\
+combined\_warmup500 & MNIST & 42 & 94.89 & 48.03 & 0.0 & 232 \\
+el2n\_reject & MNIST & 42 & 93.84 & 52.61 & 99.6 & 134 \\
+grad\_norm & MNIST & 42 & 96.69 & 50.96 & 0.0 & 125 \\
+loss\_accept & MNIST & 42 & 96.47 & 51.39 & 0.0 & 114 \\
+loss\_reject & MNIST & 42 & 93.88 & 52.61 & 99.6 & 111 \\
+\midrule
+\multicolumn{7}{@{}l}{\textit{Phase 5 --- reference directions}}\\
+\midrule
+cifar\_corrmag\_seed123\_warmup200 & CIFAR-10 & 123 & 48.74 & 49.20 & 28.8 & 179 \\
+cifar\_corrmag\_seed7\_warmup200 & CIFAR-10 & 7 & 32.74 & 48.85 & 27.9 & 193 \\
+cifar\_corrmag\_warmup200 & CIFAR-10 & 42 & 45.78 & 48.63 & 30.1 & 195 \\
+cifar\_driftconflict\_2ts\_warmup200 & CIFAR-10 & 42 & 39.31 & 45.98 & 15.8 & 294 \\
+cifar\_driftconflict\_seed123\_warmup200 & CIFAR-10 & 123 & 43.63 & 47.32 & 21.8 & 260 \\
+cifar\_driftconflict\_seed1\_warmup200 & CIFAR-10 & 1 & 38.59 & 42.63 & 22.0 & 293 \\
+cifar\_driftconflict\_seed2\_warmup200 & CIFAR-10 & 2 & 36.80 & 46.69 & 23.1 & 309 \\
+cifar\_driftconflict\_seed7\_warmup200 & CIFAR-10 & 7 & 41.95 & 47.25 & 22.6 & 283 \\
+cifar\_driftconflict\_warmup200 & CIFAR-10 & 42 & 46.32 & 47.92 & 22.4 & 324 \\
+cifar\_driftconflict\_whiten\_warmup200 & CIFAR-10 & 42 & 43.98 & 48.28 & 22.0 & 343 \\
+adam\_moment & MNIST & 42 & 95.82 & 49.07 & 0.0 & 161 \\
+adam\_moment\_warmup0 & MNIST & 42 & 11.35 & 49.71 & 7.0 & 163 \\
+adam\_moment\_warmup2000 & MNIST & 42 & 96.33 & 50.47 & 0.0 & 168 \\
+avg\_grads & MNIST & 42 & 95.82 & 50.24 & 0.2 & 174 \\
+avg\_grads\_warmup2000 & MNIST & 42 & 76.35 & 49.23 & 92.0 & 174 \\
+delta\_w & MNIST & 42 & 96.53 & 48.45 & 0.0 & 161 \\
+delta\_w\_warmup0 & MNIST & 42 & 84.49 & 51.35 & 1.8 & 165 \\
+delta\_w\_warmup2000 & MNIST & 42 & 96.79 & 50.13 & 0.1 & 161 \\
+probe\_set & MNIST & 42 & 95.78 & 48.94 & 0.0 & 164 \\
+probe\_set\_warmup0 & MNIST & 42 & 90.61 & 50.39 & 35.4 & 163 \\
+probe\_set\_warmup2000 & MNIST & 42 & 96.27 & 50.45 & 0.1 & 161 \\
+recent\_k50 & MNIST & 42 & 96.00 & 48.54 & 0.0 & 167 \\
+recent\_k50\_warmup2000 & MNIST & 42 & 95.67 & 50.41 & 0.0 & 181 \\
+recent\_k50\_warmup500 & MNIST & 42 & 18.63 & 50.19 & 6.9 & 167 \\
+scaffold\_corrmag\_seed123\_warmup200 & MNIST & 123 & 82.46 & 52.81 & 83.2 & 150 \\
+scaffold\_corrmag\_seed7\_warmup200 & MNIST & 7 & 82.77 & 53.78 & 86.0 & 153 \\
+scaffold\_corrmag\_warmup200 & MNIST & 42 & 78.58 & 55.36 & 81.4 & 142 \\
+scaffold\_driftconflict\_corrected\_warmup20 & MNIST & 42 & 90.56 & 40.90 & 94.1 & 277 \\
+scaffold\_driftconflict\_raw\_warmup200 & MNIST & 42 & 71.22 & 50.56 & 58.1 & 271 \\
+scaffold\_driftconflict\_seed123\_warmup200 & MNIST & 123 & 93.63 & 49.11 & 96.4 & 211 \\
+scaffold\_driftconflict\_seed1\_warmup200 & MNIST & 1 & 89.81 & 49.43 & 90.4 & 220 \\
+scaffold\_driftconflict\_seed2\_warmup200 & MNIST & 2 & 94.40 & 48.93 & 96.8 & 217 \\
+scaffold\_driftconflict\_seed7\_warmup200 & MNIST & 7 & 93.82 & 49.11 & 97.4 & 222 \\
+scaffold\_driftconflict\_warmup200 & MNIST & 42 & 93.29 & 49.14 & 97.3 & 215 \\
+scaffold\_ema\_warmup500 & MNIST & 42 & 11.37 & 51.13 & 5.8 & 165 \\
+scaffold\_optionII\_warmup200 & MNIST & 42 & 88.84 & 50.73 & 87.7 & 174 \\
+scaffold\_round\_warmup200 & MNIST & 42 & 89.94 & 47.32 & 4.3 & 194 \\
+scaffold\_rowk\_corrected\_warmup200 & MNIST & 42 & 89.47 & 47.75 & 1.6 & 185 \\
+\midrule
+\multicolumn{7}{@{}l}{\textit{Phase 6 --- similarity metrics}}\\
+\midrule
+cifar\_sim\_dot\_prefix\_warmup200 & CIFAR-10 & 42 & 44.28 & 48.97 & 23.4 & 261 \\
+cifar\_sim\_dot\_warmup200 & CIFAR-10 & 42 & 40.57 & 48.51 & 20.5 & 258 \\
+cifar\_sim\_mahal\_prefix\_warmup200 & CIFAR-10 & 42 & 40.38 & 50.12 & 23.9 & 268 \\
+cifar\_sim\_mahal\_warmup200 & CIFAR-10 & 42 & 43.02 & 50.15 & 17.4 & 259 \\
+cifar\_sim\_neg\_euclid\_prefix\_warmup200 & CIFAR-10 & 42 & 45.84 & 47.97 & 27.5 & 248 \\
+cifar\_sim\_neg\_euclid\_seed1\_warmup200 & CIFAR-10 & 1 & 44.32 & 46.92 & 27.7 & 231 \\
+cifar\_sim\_neg\_euclid\_seed2\_warmup200 & CIFAR-10 & 2 & 44.93 & 48.15 & 22.9 & 231 \\
+cifar\_sim\_neg\_euclid\_warmup200 & CIFAR-10 & 42 & 45.24 & 48.13 & 26.8 & 237 \\
+sim\_dot\_prefix\_warmup200 & MNIST & 42 & 91.63 & 49.31 & 97.4 & 274 \\
+sim\_dot\_warmup200 & MNIST & 42 & 58.11 & 39.34 & 50.4 & 261 \\
+sim\_mahal\_prefix\_warmup200 & MNIST & 42 & 91.61 & 50.78 & 96.1 & 277 \\
+sim\_mahal\_warmup200 & MNIST & 42 & 82.36 & 18.50 & 44.8 & 257 \\
+sim\_neg\_euclid\_prefix\_warmup200 & MNIST & 42 & 90.63 & 50.91 & 96.3 & 260 \\
+sim\_neg\_euclid\_seed1\_warmup200 & MNIST & 1 & 91.28 & 52.85 & 96.7 & 184 \\
+sim\_neg\_euclid\_seed2\_warmup200 & MNIST & 2 & 91.61 & 52.70 & 96.1 & 185 \\
+sim\_neg\_euclid\_warmup200 & MNIST & 42 & 90.99 & 52.65 & 96.4 & 247 \\
+\midrule
+\multicolumn{7}{@{}l}{\textit{Phase 7 --- threshold strategies}}\\
+\midrule
+adaptive\_b0.5\_seed1\_warmup200 & CIFAR-10 & 1 & 38.89 & 32.75 & 21.7 & 312 \\
+adaptive\_b0.5\_seed2\_warmup200 & CIFAR-10 & 2 & 45.49 & 42.53 & 22.6 & 321 \\
+adaptive\_b0.5\_warmup200 & CIFAR-10 & 42 & 45.50 & 40.98 & 21.8 & 327 \\
+adaptive\_b0\_warmup200 & CIFAR-10 & 42 & 45.93 & 61.55 & 26.2 & 312 \\
+adaptive\_b1\_warmup200 & CIFAR-10 & 42 & 30.39 & 19.38 & 21.3 & 281 \\
+fixed\_warmup200 & CIFAR-10 & 42 & 10.01 & 0.40 & 29.5 & 285 \\
+adaptive\_b0.5\_seed1\_warmup200 & MNIST & 1 & 92.34 & 10.31 & 93.3 & 198 \\
+adaptive\_b0.5\_seed2\_warmup200 & MNIST & 2 & 92.51 & 10.96 & 93.1 & 208 \\
+adaptive\_b0.5\_warmup200 & MNIST & 42 & 90.72 & 36.60 & 91.5 & 212 \\
+adaptive\_b0\_warmup200 & MNIST & 42 & 96.48 & 81.96 & 98.9 & 219 \\
+adaptive\_b1\_warmup200 & MNIST & 42 & 44.20 & 29.09 & 20.5 & 209 \\
+fixed\_warmup200 & MNIST & 42 & 73.66 & 0.33 & 78.8 & 201 \\
+\end{longtable}
+\end{footnotesize}

@@ -1,0 +1,665 @@
+% ============================================================
+% Chapter 2 — Foundations and Related Work
+% Included from main.tex as \include{chapters/02_foundation_and_related_work}
+% Citations resolve against bibliography.bib (biblatex/biber).
+% ============================================================
+
+\chapter{Foundations and Related Work}
+\label{chap:foundations}
+
+This chapter sets up the two quantities the rest of the thesis turns on: the gradient
+of a single labelled sample, and the two different questions that can be asked of it,
+how large it is and which way it points. Section~\ref{sec:streaming-online} then
+defines the streaming setting and the constraints that come with it. The three
+sections after that review the prior work this thesis draws on, each with one question
+held in view: what does the method actually require in order to run?
+Section~\ref{sec:positioning} holds every reviewed method against the streaming
+constraints and identifies the parts of each that survive the move.
+
+
+% ------------------------------------------------------------
+\section{Supervised Learning, Gradient Descent and Mini-Batch SGD}
+\label{sec:foundations-sgd}
+
+Supervised learning starts from labelled pairs $(x_i, y_i)$, with $x_i \in \mathcal{X}$
+an input and $y_i \in \mathcal{Y}$ its label, and looks for a model
+$f_\theta : \mathcal{X} \rightarrow \mathcal{Y}$ with weights $\theta \in \mathbb{R}^p$
+that predicts well on inputs it has never seen. A loss $\ell(f_\theta(x_i), y_i)$ scores
+one prediction, and training minimises that loss on average over a training set
+$S = \{(x_1, y_1), \dots, (x_n, y_n)\}$. For neural networks there is no closed-form
+minimiser, so the weights are moved iteratively against the gradient:
+\begin{equation}
+    \theta_{t+1} \;=\; \theta_t \;-\; \eta_t\,
+    \nabla_\theta\, \ell\big(f_{\theta_t}(x_t),\, y_t\big),
+    \label{eq:sgd-update}
+\end{equation}
+with learning rate $\eta_t > 0$. Mini-batch SGD averages that gradient over $b$ samples
+instead of one, trading estimation noise against cost; the streaming setting of
+Section~\ref{sec:streaming-online} fixes $b = 1$ and removes the choice. Two facts about
+Equation~\eqref{eq:sgd-update} carry through the rest of this thesis. The gradient of any
+single sample at the current weights costs one forward and one backward pass. And it holds
+two separable pieces of information at once: how much the model must change to fit that
+sample, and in which direction it must move. Separating those two readings is what the
+rest of this chapter is about.
+
+Two properties of the training process come back later. First, training is a trajectory
+rather than a point. The weights move through a sequence
+$\theta_0, \theta_1, \dots, \theta_T$, and the gradient of a fixed sample changes along
+it: early on almost every sample produces a large gradient, while late in training
+learned samples produce gradients near zero and unlearnable ones keep producing large
+ones. Second, it is standard practice to save checkpoints, snapshots
+$\theta_{t_1}, \dots, \theta_{t_k}$ taken at regular intervals, usually for ordinary
+engineering reasons such as resuming an interrupted run. The influence method of Pruthi
+et al.~\cite{pruthi2020tracin} in Section~\ref{sec:influence-methods} turns them into
+the backbone of its whole computation, and that is exactly the dependency that breaks in
+a stream, where only the current weights $\theta_t$ exist and the trajectory cannot be
+replayed.
+
+% ------------------------------------------------------------
+\section{Gradient Norm and Gradient Alignment}
+\label{sec:norm-alignment}
+
+Every method reviewed in this chapter is, at bottom, a different answer to which of the
+two readings of a gradient matters more. This section makes both precise.
+
+The first is the gradient norm. Given $g_i = \nabla_\theta\, \ell(f_\theta(x_i), y_i)$,
+its Euclidean norm collapses the vector into one non-negative number:
+\begin{equation}
+    \lVert g_i \rVert \;=\; \sqrt{\sum_{j=1}^{p} \left(
+    \frac{\partial \ell}{\partial \theta_j} \right)^{2}}.
+    \label{eq:grad-norm}
+\end{equation}
+A large norm means the model currently gets the sample badly wrong and fitting it would
+require a large change to the weights. A norm near zero means the sample has effectively
+been learned already. On that reading the norm looks like a natural importance score,
+which is the position taken by the GraNd score of Paul et al.~\cite{paul2021grand} in
+Section~\ref{sec:selection-methods}.
+
+A small example shows where the reading fails. A two-dimensional regression is used rather
+than the classification setting of the experiments, because its gradients can be written
+out and read directly; nothing in the argument depends on the loss. A linear model
+predicts a graduate's salary from grade average and number of subjects,
+$\hat{y} = w_1 \cdot \mathrm{CGPA} + w_2 \cdot \mathrm{Subjects}$, under squared-error
+loss, so its gradient takes its sign from the prediction error and its size from the
+features. Table~\ref{tab:salary-example} evaluates four samples at $w_1 = 2$, $w_2 = 1$.
+Three are ordinary; the fourth, $z_4$, pairs the best grade average in the set with a
+salary of $1$k, which is almost certainly a corrupted label. Ranked by gradient norm,
+$z_4$ is not merely accepted, it is the most valuable sample in the set, with a norm more
+than three times any other. The norm sees that the model must change a lot to fit $z_4$.
+It cannot see that the change would go the wrong way.
+
+\begin{table}[t]
+    \centering
+    \caption{The salary-prediction example at initial weights $w_1 = 2$,
+    $w_2 = 1$. The reference direction $r$ is the average gradient of $z_1$,
+    $z_2$ and $z_3$, giving $r = [-29.57,\, -22.13]$. Gradient norm ranks the
+    corrupted sample $z_4$ highest; cosine alignment with $r$ rejects it most
+    strongly.}
+    \label{tab:salary-example}
+    \begin{tabular}{lccrrr}
+        \toprule
+        Sample & CGPA / Subjects & Salary & Gradient $g_i$ &
+        $\lVert g_i \rVert$ & $\cos(g_i, r)$ \\
+        \midrule
+        $z_1$ & $8.9$ / $5$ & $30$k & $[-128.16,\, -72.0]$ & $147.0$ & $+0.993$ \\
+        $z_2$ & $7.1$ / $4$ & $20$k & $[-25.56,\, -14.4]$  & $29.3$  & $+0.994$ \\
+        $z_3$ & $6.5$ / $2$ & $10$k & $[65.0,\, 20.0]$     & $68.0$  & $-0.942$ \\
+        $z_4$ & $9.0$ / $6$ & $1$k  & $[414.0,\, 276.0]$   & $497.6$ & $-0.999$ \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+The second notion, gradient alignment, is built to see what the norm misses. It asks not
+how large a gradient is but whether it points the same way as a reference direction
+$r \in \mathbb{R}^p$, a vector standing for the direction the model currently benefits
+from moving in. A sample whose gradient follows that reference pushes the model the way it
+was already going; one that opposes it fights the accumulated evidence of the samples
+before it. How the reference itself should be built is the open question of this thesis
+and is deferred to Section~\ref{sec:reference-directions}. In
+Table~\ref{tab:salary-example} it is simply the average gradient of the three ordinary
+samples, $r = [-29.57,\, -22.13]$.
+
+Alignment can be measured in more than one way, and the differences matter later. Cosine
+similarity,
+\begin{equation}
+    \cos(g_i, r) \;=\; \frac{g_i \cdot r}{\lVert g_i \rVert\,
+    \lVert r \rVert},
+    \label{eq:cosine}
+\end{equation}
+runs from $+1$ when the two point the same way to $-1$ when they point exactly opposite,
+and because it divides by both norms it discards magnitude entirely. The dot product
+$g_i \cdot r = \lVert g_i \rVert \lVert r \rVert \cos(g_i, r)$ keeps both, and is the
+quantity at the heart of TracIn~\cite{pruthi2020tracin} in
+Section~\ref{sec:influence-methods}. Negative Euclidean distance
+$-\lVert g_i - r \rVert$ treats gradients as points rather than directions, so a gradient
+pointing exactly along $r$ but ten times longer is still far from it.
+
+The last column of Table~\ref{tab:salary-example} shows the consequence. The ordinary
+samples align with the reference above $+0.99$ while the corrupted $z_4$ sits at
+$-0.999$, so norm and alignment do not merely disagree about $z_4$, they rank it at
+opposite ends of the set. The two views also combine: the product
+$\lVert g_i \rVert \cdot \cos(g_i, r)$ scores $z_1$ at $+145.9$ and $z_4$ at $-497.3$,
+rejecting the corrupted sample in proportion to the damage it would have done.
+
+One caveat belongs here, and $z_3$ carries it. Its cosine of $-0.942$ is strongly
+negative, yet its label is correct: it comes from a different region of the input space
+and its gradient happens to oppose the average of the other two at these weights.
+Anti-aligned does not mean mislabelled. Hard samples and minority patterns can all fight
+the current reference, and rejecting them wholesale throws away information the model
+still needs. No score built from a single gradient snapshot resolves that tension
+completely, and how far a well-chosen reference and threshold shift the balance is one of
+the empirical questions of this thesis.
+
+Dimensionality works in favour of alignment here. In the toy example the gradients live
+in $\mathbb{R}^2$, where strong positive and negative cosines arise easily, but in a
+deep network they live in $\mathbb{R}^p$ with $p$ in the millions, where two random
+vectors are almost always nearly orthogonal and cosines concentrate around zero. A
+per-sample gradient that does show a strong cosine against the reference is therefore
+too systematic to be chance.
+
+% ------------------------------------------------------------
+\section{Streaming and Online Learning}
+\label{sec:streaming-online}
+
+Everything above rested on one quiet assumption: the training set $S$ exists as a whole.
+It sits on disk, it can be shuffled, split into mini-batches, and passed over for as
+many epochs as training requires. The methods reviewed later in this chapter inherit
+that assumption without stating it. This section removes it.
+
+Consider a camera above a sorting belt classifying objects as they pass, with an
+operator occasionally correcting labels, or a deployed model on an edge device receiving
+labelled feedback from its environment. In both cases the labelled samples do not form a
+dataset, they form a stream. Each sample is visible once, at the moment it arrives.
+Formally, pairs $(x_1, y_1), (x_2, y_2), \dots$ arrive one at a time; at step $t$ the
+learner holds weights $\theta_t$, observes only $(x_t, y_t)$, and must immediately
+choose an action $a_t \in \{0, 1\}$. Accepting ($a_t = 1$) applies one gradient step of
+Equation~\eqref{eq:sgd-update} and then discards the sample; rejecting ($a_t = 0$)
+discards it without touching the model. Either way $(x_t, y_t)$ is never seen again.
+
+Four constraints follow, and each breaks a different assumption of the offline world.
+The \emph{see-once} constraint says no sample can be revisited, so there are no epochs
+and whatever a sample carries must be extracted on arrival. The \emph{immediacy}
+constraint says the decision cannot be deferred until more of the stream has been
+observed, which rules out any method that compares a sample against samples arriving
+later. The \emph{no-look-ahead} constraint says nothing about the future is known at
+time $t$: not the samples, not their distribution, not the total length of the stream.
+Statistics about the data must therefore be maintained incrementally, in constant
+memory. The fourth is less absolute than the others: the stream need not be stationary,
+since the distribution generating $(x_t, y_t)$ may drift, which is the standard
+situation in the data stream literature~\cite{gama2014drift}. A rule that locks onto the
+statistics of the early stream goes blind to everything after it.
+
+The setting has several established neighbours, and the differences between them create
+the gap this thesis addresses. Classical online
+learning~\cite{cesabianchi2006prediction} also processes samples one at a time, but asks
+how well the learner predicts while it learns; it trains on everything, and whether it
+\emph{should} is not part of the problem. Continual learning~\cite{parisi2019continual}
+shares the sequential data and worries about catastrophic forgetting, but its object is
+retaining knowledge rather than selecting samples.
+
+The closest relative is active learning~\cite{settles2009active}, particularly its
+streaming variant~\cite{saran2023streaming, roeder2024sparse}, where unlabelled samples
+arrive and the learner decides immediately which are worth sending to an annotator under a
+fixed labelling budget. The decision structure is identical, see once and decide now, but
+the economics are not. There the label is the expensive object and a budget caps how many
+may be requested; here the label arrives with the sample at no cost, and what costs is the
+training itself, in compute on a constrained device and in damage to the model when the
+label is wrong. There is consequently no natural fixed budget, which is why threshold
+design rather than budget allocation appears as one of the open questions of this thesis.
+The deployment context points the same way: work on sample selection for federated
+streaming clients~\cite{mcmahan2017communication, roeder2024sparse} treats instantaneous,
+numerically stable per-sample decisions as a requirement rather than a convenience.
+
+One further distinction is fixed now, because it runs through the experimental part of
+the thesis. In the pretrained regime the stream adapts a model that already has strong
+weights, so a reference estimated from the stream is meaningful early. In the from-scratch
+regime $\theta_0$ is random and early gradients are large for almost every sample, making
+any reference least reliable exactly when the decisions matter most. The experiments run
+in the from-scratch regime throughout, since a method that survives it can be expected to
+survive the pretrained case.
+
+% ------------------------------------------------------------
+\section{Training-Data Influence: TracIn, Influence Functions, Representer Points}
+\label{sec:influence-methods}
+
+Suppose a trained model makes a wrong prediction on a test sample. Which training
+samples are responsible? This is the question of training-data influence, and it matters
+here because its best-known answers are gradient-based. One of them, TracIn, supplies
+the mathematical insight our accept/reject score adapts.
+
+\subsection{Influence Functions and Representer Points}
+\label{subsec:influence-functions}
+
+Koh and Liang~\cite{koh2017understanding} start from a counterfactual: how would the loss
+on a test sample $z'$ change if a training sample $z$ were removed and the model
+retrained? Retraining per sample is out of the question, so they approximate the
+counterfactual around the trained optimum, arriving at the gradient of the training
+sample reshaped by an inverse Hessian and compared against the gradient of the test
+sample. Without the Hessian in the middle it would be a plain dot product. What the
+derivation stands on is fragile in deep learning. It assumes the model sits at an exact
+minimum, which modern networks rarely reach; it needs the inverse of a Hessian quadratic
+in the number of parameters; and the counterfactual has a blind spot, since a sample
+present twice has both copies scored near zero even when together they matter a great
+deal~\cite{pruthi2020tracin}. Real data streams are full of duplicates.
+
+Yeh et al.~\cite{yeh2018representer} take a different route. By the representer theorem,
+training only the final layer under $\ell_2$ regularisation makes the prediction on a test
+sample decompose exactly into per-sample contributions. Exactness is the appeal, but the
+decomposition covers the final layer alone, it again relies on optimality and needs a
+dedicated fine-tuning step before it can be applied, and it decomposes the prediction
+score rather than the loss, so an influential sample may be influential for the model
+being right or for it being wrong.
+
+Neither method is reproduced or compared against in this thesis. They are recorded here
+because they fix the two assumptions TracIn removes, which is what makes TracIn the one
+usable starting point.
+
+\subsection{TracIn}
+\label{subsec:tracin}
+
+TracIn~\cite{pruthi2020tracin} drops both the optimality assumption and the Hessian and
+asks about the training process instead of the trained model: every time a training
+sample $z$ was used for an update, did the loss on $z'$ go up or down? Summing those
+per-visit changes gives the idealised influence
+\begin{equation}
+    \mathrm{TracInIdeal}(z, z') \;=\;
+    \sum_{t\,:\, z_t = z}
+    \ell(\theta_t, z') - \ell(\theta_{t+1}, z').
+    \label{eq:tracin-ideal}
+\end{equation}
+This has a conservation property none of the earlier methods offers: summed over all
+training samples the influences add up exactly to the total reduction in test loss,
+$\ell(\theta_0, z') - \ell(\theta_T, z')$, so the run is fully decomposed into
+per-sample contributions. It is not computable as written, since it would require
+replaying every update step and knowing the test samples while training runs. A
+first-order approximation makes it usable. For a small step size,
+\begin{equation}
+    \ell(\theta_t, z') - \ell(\theta_{t+1}, z')
+    \;\approx\;
+    \eta_t \, \nabla_\theta\, \ell(\theta_t, z') \cdot
+    \nabla_\theta\, \ell(\theta_t, z_t),
+    \label{eq:tracin-firstorder}
+\end{equation}
+which follows from a Taylor expansion together with the update rule of
+Equation~\eqref{eq:sgd-update}. One factor is the gradient of the test sample, the
+direction the model would have to move to reduce the test loss. The other is the
+gradient of the training sample, the direction training on it actually moves the model
+up to sign. Their dot product asks whether the two agree, and the learning rate scales
+the answer by how far the model moved. This is the alignment logic of
+Section~\ref{sec:norm-alignment} with the test-sample gradient playing the role of the
+reference direction. Pruthi et al.\ call samples with positive dot product proponents
+and those with negative dot product opponents, and it takes no imagination to read
+accept and reject into those two words.
+
+Replaying every step is still impractical, so the deployable version approximates the
+sum over steps by a sum over stored checkpoints:
+\begin{equation}
+    \mathrm{TracInCP}(z, z') \;=\;
+    \sum_{i=1}^{k}
+    \eta_i \,
+    \nabla_\theta\, \ell(\theta_{t_i}, z) \cdot
+    \nabla_\theta\, \ell(\theta_{t_i}, z').
+    \label{eq:tracincp}
+\end{equation}
+Each checkpoint stands in for the stretch of training around it, assuming every sample
+is visited about once between consecutive checkpoints. Two observations are worth
+recording. Giving all checkpoints equal weight instead of learning-rate weights barely
+changes the results. And the choice of checkpoints matters more than their number, since
+checkpoints taken while the loss was still falling carry more information than late ones
+where the gradients are small.
+
+The evaluation protocol of Pruthi et al.\ deserves a close look, because this thesis
+reuses it. To test whether an influence method finds bad data they take a clean dataset,
+flip the labels of $10\%$ of the training samples to the highest-scoring incorrect
+class, retrain, and rank all training samples by self-influence, the influence
+$\mathrm{TracIn}(z, z)$ of a sample on its own loss. The reasoning splits into the two
+cases already met above. A correctly labelled sample produces a large gradient early and
+a gradient near zero once learned, so its checkpoint sum stays modest. A mislabelled
+sample never gets learned, because its label conflicts with everything the model absorbs
+from the correctly labelled majority, so its gradient stays large at every checkpoint
+and the sum grows. Sorting by self-influence therefore pushes mislabelled samples toward
+the top. On CIFAR-10 with a ResNet-56, inspecting the top $20\%$ of the ranking recovers
+more than $80\%$ of the corrupted labels, where influence functions and representer
+points recover less than $50\%$ at the same depth. Hara et al.~\cite{hara2019cleansing}
+propose a related scheme tracing influence through training with a Hessian-based
+correction, targeting the influence on the overall training loss rather than on an
+individual test point.
+
+\subsection{What These Methods Assume}
+\label{subsec:influence-assumptions}
+
+The three form a clear hierarchy of assumptions. Influence functions need convergence to
+an optimum and an invertible Hessian. Representer points need last-layer optimality
+under an $\ell_2$ regulariser. TracIn needs neither, only gradients, a loss function and
+stored checkpoints, which is a large part of why it outperforms the other two and why
+this thesis builds on it. But the word ``stored'' is doing heavy lifting there. TracIn
+is a retrospective instrument: it explains a run that has already happened, from
+snapshots saved while it happened, for samples that damaged the model long before the
+analysis began. Every one of those ingredients collides with a constraint from
+Section~\ref{sec:streaming-online}, and Section~\ref{sec:positioning} makes the collision
+precise. What survives the move to streaming is the core of
+Equation~\eqref{eq:tracin-firstorder}: the gradient dot product as a measure of whether
+one sample helps or hurts a direction the model should be moving in. That insight is
+portable. The machinery around it is not.
+
+% ------------------------------------------------------------
+\section{Gradient-Norm Selection (GraNd) and Gradient Matching (GRAD-MATCH)}
+\label{sec:selection-methods}
+
+The influence methods above explain training after the fact. The two methods here act on
+it, deciding before or during training which samples the model should see at all. They
+are the closest ancestors of the accept/reject problem, one for each of the two readings
+of Section~\ref{sec:norm-alignment}: GraNd turns the gradient norm into a selection
+score, GRAD-MATCH turns gradient alignment into a selection objective.
+
+\subsection{GraNd: Scoring Samples by Gradient Norm}
+\label{subsec:grand}
+
+Paul et al.~\cite{paul2021grand} ask which training samples matter, and ask it early:
+can the important part of a dataset be identified after a few epochs, so the rest of
+training runs on a fraction of the data? Their score is the expected per-sample gradient
+norm,
+\begin{equation}
+    \mathrm{GraNd}_t(x, y) \;=\;
+    \mathbb{E}_{\theta_t}\!\left[\,
+    \big\lVert \nabla_\theta\, \ell(f_{\theta_t}(x), y) \big\rVert_2
+    \,\right],
+    \label{eq:grand-score}
+\end{equation}
+the expectation running over the randomness of training, in practice an average over
+several independent runs at epoch $t$. The motivation is the one from
+Section~\ref{sec:norm-alignment}: the gradient norm bounds how much a single sample can
+move the weights, and through them how much it can change the loss on any other sample.
+Because full per-sample norms are not free, the authors also introduce the cheaper EL2N
+score $\mathbb{E}\,\lVert p(x) - y \rVert_2$, the expected norm of the error vector
+between the softmax output and the one-hot label. For networks whose last layer
+dominates the gradient the two rank samples similarly, and EL2N costs no backward pass.
+
+The empirical result is why the method became a standard baseline. Scores computed after
+a handful of epochs, averaged over roughly ten initialisations, identify a subset of
+CIFAR-10 such that training on the highest-scoring half loses little to no test accuracy
+against training on everything. Half the dataset is dispensable by this measure, which
+by itself justifies the premise of this thesis, that refusing to train on a large
+fraction of arriving samples need not cost accuracy.
+
+But the score inherits the blindness of the norm, and the authors' own noise experiments
+show it. When labels are corrupted, the corrupted samples concentrate at the top of the
+GraNd and EL2N rankings, exactly where the selection keeps them. This is
+Table~\ref{tab:salary-example} at dataset scale: $z_4$ carries the largest norm
+precisely because its label is wrong. Paul et al.\ handle it offline by trimming the very
+top of the ranking before selecting, which requires seeing the whole ranking, and every
+other part of the procedure presupposes a dataset as well. The expectation asks for
+several training runs over the same data, and the selection is one-shot, so nothing
+about it responds to what the model learns afterwards. What carries over is the score
+itself, computable for a single arriving sample at the cost of one backward pass. In the
+experimental chapters, per-sample gradient-norm scoring under a threshold serves as the
+norm-only baseline that alignment-based scoring has to beat.
+
+\subsection{GRAD-MATCH: Selecting Subsets that Match the Full Gradient}
+\label{subsec:gradmatch}
+
+GRAD-MATCH~\cite{killamsetty2021gradmatch} starts elsewhere. If the point of training
+data is to produce gradients, a good subset is one whose gradients add up to the update
+the full dataset would have produced. Selection becomes an approximation problem: find a
+subset $S$ and non-negative weights $w_i$ such that
+\begin{equation}
+    \min_{S,\, w \,:\, |S| \le k}\;
+    \Big\lVert
+    \sum_{i \in S} w_i\, \nabla_\theta\, \ell(f_\theta(x_i), y_i)
+    \;-\;
+    \frac{1}{n}\sum_{i=1}^{n} \nabla_\theta\, \ell(f_\theta(x_i), y_i)
+    \Big\rVert .
+    \label{eq:gradmatch-objective}
+\end{equation}
+Minimising this exactly is combinatorial, so the method proceeds greedily with
+orthogonal matching pursuit: pick the sample whose gradient best reduces the current
+residual, subtract its contribution, repeat until the budget $k$ is spent. Gradients are
+restricted to the last layer and the selection is refreshed every $R$ epochs rather than
+every step, so the subset adapts as the model moves. The reported outcome is a two- to
+threefold training speedup at around one percent accuracy loss on CIFAR-10 and
+CIFAR-100, ahead of earlier coreset selectors such as
+CRAIG~\cite{mirzasoleiman2020craig} at equal budgets.
+
+Seen through Section~\ref{sec:norm-alignment}, GRAD-MATCH is gradient alignment with an
+explicit and ideal reference: the average gradient of the entire dataset. That answers,
+for the offline world, the question this thesis asks for the streaming one. If all
+gradients are on the table, the best available compass is their average, and selection
+reduces to matching it. A corrupted sample like $z_4$, whose gradient opposes that
+average, contributes nothing to the residual reduction and is passed over without labels
+ever being consulted. What the objective cannot survive is losing the table. The
+reference is the full-dataset gradient, recomputed at every selection round; each round
+of matching pursuit scans the candidate pool repeatedly; and the budget $k$ must be
+fixed before selection starts. In a stream the full gradient does not exist, there is no
+pool to scan, and Section~\ref{sec:streaming-online} already argued that a fixed budget
+has no natural place when the useful fraction of the stream is unknown. The compass
+GRAD-MATCH matches against has to be replaced by one that can be maintained
+incrementally, in constant memory, from samples already seen.
+
+\subsection{What the Two Methods Establish}
+\label{subsec:selection-summary}
+
+Together they mark out the design space. GraNd establishes that a large fraction of
+typical training data is dispensable, and that a per-sample gradient statistic at the
+current weights finds much of the dispensable part, while its statistic is magnitude
+only and demonstrably attracted to corrupted labels. GRAD-MATCH establishes that
+matching a reference gradient direction selects useful data and rejects harmful data,
+while its reference exists only when the whole dataset does. One method has the right
+cost model with the wrong score, the other the right score with the wrong cost model,
+and the streaming accept/reject problem sits in the gap.
+
+% ------------------------------------------------------------
+\section{Reference-Direction Sources: SCAFFOLD Control Variates and Continual Learning}
+\label{sec:reference-directions}
+
+The last two sections ended in the same place from opposite directions. TracIn measures
+alignment against the gradient of a test sample it must know in advance; GRAD-MATCH
+measures alignment against the gradient of a dataset it must hold in full. Both
+compasses are excellent and both are unavailable in a stream. Whatever plays the role of
+$r$ in the streaming setting has to be built from the only material available: the
+gradients of samples already seen, folded into a fixed-size summary updatable in
+constant time. The literature does not study this question directly, but it has
+produced, for other purposes, several objects that are exactly such summaries.
+
+\subsection{Running Averages of Past Gradients}
+\label{subsec:gradient-averages}
+
+The oldest comes from optimisation itself. Momentum methods~\cite{polyak1964some} exist
+because the gradient of a single sample or mini-batch is a noisy estimate of the
+direction training should move in, and averaging over recent steps smooths that noise
+into a stable descent direction. The standard form is an exponentially weighted moving
+average,
+\begin{equation}
+    v_t \;=\; \beta\, v_{t-1} \;+\; (1 - \beta)\, g_t,
+    \label{eq:ewma}
+\end{equation}
+where $\beta \in [0, 1)$ controls the memory, averaging over roughly $1/(1-\beta)$
+recent gradients. The vector $v_t$ costs one copy of the parameter dimension and one
+addition per step, and it was designed to be a stable, cheap, incrementally maintained
+estimate of the direction the model currently benefits from moving in, which is word for
+word the job description of the reference direction. In a streaming learner it is often
+already there, since an optimiser with momentum maintains it anyway.
+
+Two finite-memory relatives complete the family. A sliding window keeps the last $K$
+gradients explicitly and averages them, trading stability against recency the way
+$\beta$ does, though the buffer costs $K$ parameter-sized vectors instead of one and old
+gradients leave abruptly rather than fading. At the other end, the running mean of
+\emph{all} past gradients is the $\beta \to 1$ limit: maximally stable, but it never
+forgets. Under the non-stationarity admitted in Section~\ref{sec:streaming-online} never
+forgetting is a defect, since a reference frozen on the early stream is blind to drift,
+and in the from-scratch regime the large, poorly informed gradients of early training
+stay in the average permanently. Which point on this curve makes the best compass is an
+empirical question, and this thesis treats it as one.
+
+A fourth candidate costs almost nothing. By Equation~\eqref{eq:sgd-update} the recent
+movement of the weights, $r_t = \theta_t - \theta_{t-W}$, is up to the learning rate the
+sum of the gradients of the last $W$ accepted samples, so storing one old copy of the
+weights yields a recent-gradient average for free. It carries a subtlety the others do
+not. Once accept/reject decisions are being made the weights move only on accepted
+samples, so a reference built from weight movement is built from what was already
+accepted: the selection feeds the compass and the compass feeds the selection. Whether
+that loop stabilises the reference or locks it into its own early mistakes is not
+obvious in advance.
+
+\subsection{SCAFFOLD Control Variates}
+\label{subsec:scaffold}
+
+A more deliberate construction comes from federated learning, where many clients train
+local copies of a shared model on their own data. Because their data distributions
+differ, each client's local gradients are biased away from the global objective, and if
+every client follows its own gradients for several local steps before synchronising, the
+updates wander apart and the averaged model suffers. This is client drift.
+
+SCAFFOLD~\cite{karimireddy2020scaffold} counters it with control variates, a classical
+variance-reduction device~\cite{johnson2013accelerating} adapted to the federated
+protocol. The server maintains a variate $c$, an incrementally updated estimate of the
+global gradient direction, and each client $i$ maintains its own $c_i$ estimating its
+local direction. During local training the client steps not along its raw gradient but
+along
+\begin{equation}
+    \theta \;\leftarrow\; \theta \;-\; \eta\,
+    \big( g_i(\theta) \;-\; c_i \;+\; c \big).
+    \label{eq:scaffold-update}
+\end{equation}
+The correction reads in two parts. Subtracting $c_i$ removes the client's systematic local
+bias, the component of its gradients reflecting its own skewed data rather than the shared
+objective, and adding $c$ injects the current best estimate of where the global objective
+wants the model to go. The variates are refreshed at each synchronisation round from
+quantities the protocol already computes, so the mechanism runs in a constant number of
+parameter-sized vectors and never needs the union of the clients' data.
+
+Two properties of that construction carry into Chapter~\ref{ch:proposed-method}, and it is
+worth naming them separately because the method built there uses one and departs from the
+other.
+
+The first is that the difference $c - c_i$ is itself a meaningful quantity: it is an
+estimate of how far client $i$ pulls away from the consensus direction, maintained in
+constant memory from data that cannot be pooled. SCAFFOLD never uses that difference on
+its own, but it is the object the scoring rule of Section~\ref{sec:reference-direction}
+is eventually built on, with classes standing in for clients.
+
+The second is a limit rather than a feature. SCAFFOLD applies its variates to
+\emph{correct the update} in Equation~\eqref{eq:scaffold-update} and never to
+\emph{score a sample}: every client trains on everything it holds, and nothing in the
+federated analysis speaks to accepting or rejecting data. Reading a control variate as a
+scoring reference is therefore a transfer this thesis makes rather than one it inherits,
+and the guarantees do not come with it. Section~\ref{sec:results-reference} shows the
+distinction is not academic, since the variants that correct the update while scoring on
+an uncorrected quantity end up preferring the corrupted data.
+
+\subsection{Gradient Alignment in Continual Learning}
+\label{subsec:continual-alignment}
+
+The clearest precedent for using alignment as a decision rule comes from continual
+learning. Gradient Episodic Memory~\cite{lopezpaz2017gradient} keeps a memory of samples
+from earlier tasks and applies the current gradient only if its dot product with the
+memory gradients is non-negative, projecting it onto the nearest admissible direction
+otherwise; A-GEM~\cite{chaudhry2019efficient} enforces the same constraint against a
+single averaged memory gradient, which makes the test exactly the alignment test of
+Section~\ref{sec:norm-alignment}. Two differences separate this from the problem here.
+Neither method ever refuses a sample, so the accept/reject decision never arises, and
+their reference is a stored buffer of raw past samples re-differentiated at every step,
+which restores a piece of the dataset that streaming does not grant. The precedent that
+matters is the narrower one: gating an update on a gradient dot product is established
+practice, and what is missing is the setting where the decision is binary and the memory
+is a single vector.
+
+\subsection{The Candidate Set}
+\label{subsec:candidate-set}
+
+Collecting the section, a streaming reference can be sourced six ways: the running mean of
+all past gradients; an average over the last $K$; the optimiser's momentum buffer from
+Equation~\eqref{eq:ewma}; the parameter-update direction; a SCAFFOLD-style control variate;
+and a probe-set reference standing in for the vanished checkpoints. No systematic comparison
+of them as scoring references exists, and supplying one is a core contribution of this
+thesis. They reappear as the third experimental dimension in
+Chapter~\ref{ch:proposed-method}.
+
+% ------------------------------------------------------------
+\section{Positioning: Why These Methods Do Not Fit Streaming Accept/Reject}
+\label{sec:positioning}
+
+Every method in this chapter contributes a piece of the answer and none of them answers
+the question. Table~\ref{tab:positioning} holds each against the constraints of
+Section~\ref{sec:streaming-online}, and this section says where each one breaks.
+
+The two retrospective methods fail on timing, since both are defined at the optimum of a
+finished run and need the full training set to get there. The continual-learning gates
+satisfy immediacy but violate see-once at the reference, and answer a different question
+anyway, because a failing gradient is projected rather than refused. SCAFFOLD is
+streaming-compatible in every mechanical respect and silent on the question, contributing
+a candidate compass rather than a decision rule. Two entries need more than a row.
+
+TracIn comes closest. Nothing in the dot product of
+Equation~\eqref{eq:tracin-firstorder} is offline: two gradients at the current weights,
+one inner product. What is offline is everything wrapped around it. The checkpoint sum of
+Equation~\eqref{eq:tracincp} replays a training trajectory, and at decision time $t$ the
+checkpoints it needs are snapshots of a process that has not happened yet. The
+mislabelled-data workflow then ranks all training samples against each other, and a
+ranking needs every score before it can be cut. TracIn can name the samples that damaged
+the model, with the damage already done; in a stream the entire value of the decision lies
+in making it before the update.
+
+GraNd is the one method whose score survives mechanically, needing one backward pass and
+no history, peers or future. The procedure around it does not. The expectation over
+several training runs is unavailable, and so is the full-dataset ranking that lets the
+corrupted top of the list be trimmed away offline, which a threshold must now replace.
+With the trimming gone the score's defect stands exposed: the norm is attracted to
+corrupted labels, and a stream offers no second pass in which to notice. GraNd therefore
+enters this thesis as the norm-only baseline, the method to beat and the cost model to
+match. GRAD-MATCH has the opposite profile, getting the direction question right while
+every ingredient of its procedure presupposes the pool.
+
+Read column-wise, Table~\ref{tab:positioning} says something worth noticing: every
+constraint is satisfied by at least one method, and no method satisfies all of them. The
+pieces of a streaming accept/reject method exist, scattered across literatures that do
+not cite each other for this purpose.
+
+\begin{table}[t]
+    \centering
+    \caption{The reviewed methods against the streaming constraints of
+    Section~\ref{sec:streaming-online}. ``Immediate decision'' = produces a
+    per-sample verdict at arrival time from current weights; ``see-once'' =
+    no stored samples, checkpoints or replays; ``no look-ahead'' = no
+    full-dataset statistics, rankings or preset budgets; ``constant cost'' =
+    memory and per-sample compute independent of stream length;
+    ``direction-aware'' = the score distinguishes gradient direction, not
+    only magnitude. \xyes\ = satisfied, \xno\ = not satisfied, \xpart\ = partially,
+    \xna\ = not applicable. GEM/A-GEM modify gradients rather than reject samples;
+    SCAFFOLD contains no scoring component. Each method is cited where it is discussed in the text.}
+    \label{tab:positioning}
+    \footnotesize
+    \setlength{\tabcolsep}{4pt}
+    \begin{tabular}{lccccc}
+        \toprule
+        Method & \makecell{Imm.\\decision} & \makecell{See-\\once} &
+        \makecell{No look-\\ahead} & \makecell{$O(1)$\\cost} &
+        \makecell{Dir.\\aware} \\[2pt]
+        \midrule
+        Influence functions & \xno & \xno & \xno & \xno & \xyes \\
+        Representer points & \xno & \xno & \xno & \xno & \xpart \\
+        TracIn & \xno & \xno & \xno & \xno & \xyes \\
+        GraNd & \xyes & \xyes & \xpart & \xyes & \xno \\
+        GRAD-MATCH & \xno & \xno & \xno & \xno & \xyes \\
+        GEM / A-GEM & \xyes & \xno & \xyes & \xpart & \xyes \\
+        SCAFFOLD & \xyes & \xyes & \xyes & \xyes & \xna \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+Assembling those pieces is the programme of this thesis. From GraNd it takes the cost
+model: one gradient, one score, computed at arrival from the current weights. From
+TracIn it takes the score's logic, the dot product between a sample's gradient and a
+direction the model should move in, with sign separating help from harm. From
+GRAD-MATCH it takes the identity of the ideal reference, the average gradient of the
+data, and accepts that in a stream this ideal has to be replaced by an estimate
+maintained incrementally from the past. From momentum, SCAFFOLD and the
+continual-learning gates it takes the candidate estimators for that reference, together
+with the precedent that gating updates on a gradient dot product is sound practice. What
+no prior work provides, and what the following chapters build and evaluate, is the
+combination: a per-sample accept/reject rule of the form introduced in
+Section~\ref{sec:streaming-online}, factored into the four design dimensions this
+chapter has motivated, and compared systematically under the evaluation criteria the
+offline literature itself supplies, namely the data-efficiency benchmark of GraNd, the
+speedup benchmark of GRAD-MATCH and the noise-recovery benchmark of TracIn.
+Chapter~\ref{ch:problem-formulation} states the problem formally;
+Chapter~\ref{ch:proposed-method} constructs the method.

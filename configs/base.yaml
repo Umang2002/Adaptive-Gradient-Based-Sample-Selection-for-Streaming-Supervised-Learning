@@ -1,0 +1,21 @@
+dataset: mnist
+data_dir: data/
+
+model:
+  arch: cnn
+  norm: none          # none = no BatchNorm (required for batch_size=1)
+  num_classes: 10
+
+training:
+  batch_size: 1       # true streaming — one sample at a time
+  lr: 0.001
+  momentum: 0.9
+  optimizer: sgd
+  seed: 42
+
+noise:
+  rate: 0.10          # fraction of mislabelled samples injected
+  strategy: adversarial   # highest wrong class (TracIn protocol)
+
+eval:
+  log_every: 1000     # evaluate test acc every N samples
